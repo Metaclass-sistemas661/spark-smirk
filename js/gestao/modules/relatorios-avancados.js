@@ -103,10 +103,24 @@ export class RelatoriosAvancadosModule {
     const allProjects = state.projects || [];
     const empMap = new Map(allEmployees.map((e) => [e.id, e]));
     const projMap = new Map();
+    const normKey = (v) => String(v || '').trim().toLowerCase();
     allProjects.forEach((p) => {
-      projMap.set(p.id, p);
-      if (p.code) projMap.set(p.code, p);
+      [p.id, p.dbId, p.code].forEach((k) => {
+        const nk = normKey(k);
+        if (nk) projMap.set(nk, p);
+      });
     });
+
+    const selectedProj = this.projectFilter !== 'all' ? projMap.get(normKey(this.projectFilter)) : null;
+    const matchesSelectedProject = (projRef) => {
+      if (this.projectFilter === 'all') return true;
+      const nk = normKey(projRef);
+      if (!nk) return false;
+      if (selectedProj) {
+        return [selectedProj.id, selectedProj.dbId, selectedProj.code].some((k) => normKey(k) === nk);
+      }
+      return nk === normKey(this.projectFilter);
+    };
 
     const cashSummary = computeCompanyCashSummary(state);
 
@@ -115,7 +129,7 @@ export class RelatoriosAvancadosModule {
       .filter((m) => {
         if (!this._matchesPeriodDate(m.date, m.month, month)) return false;
         if (this.employeeFilter !== 'all' && m.employeeId !== this.employeeFilter) return false;
-        if (this.projectFilter !== 'all' && m.projectId !== this.projectFilter) return false;
+        if (!matchesSelectedProject(m.projectId)) return false;
         if (this.deptFilter !== 'all') {
           const emp = empMap.get(m.employeeId);
           if (!emp || emp.department !== this.deptFilter) return false;
@@ -209,18 +223,18 @@ export class RelatoriosAvancadosModule {
     // 3. Faturas (Saídas) e Recebimentos das Carteiras Contratadas (Entradas)
     const invoiceRows = (state.projectInvoices || [])
       .filter((inv) => {
-        if (this.projectFilter !== 'all' && inv.projectId !== this.projectFilter) return false;
+        if (!matchesSelectedProject(inv.projectId)) return false;
         const dt = inv.invoiceDate || inv.createdAt || '';
         if (!this._matchesPeriodDate(dt, String(dt).slice(0, 7), month)) return false;
         if (query) {
-          const proj = projMap.get(inv.projectId);
+          const proj = projMap.get(normKey(inv.projectId));
           const hay = `${inv.supplier || ''} ${inv.invoiceNumber || ''} ${inv.category || ''} ${proj?.name || ''} ${proj?.code || ''}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
       })
       .map((inv) => {
-        const proj = projMap.get(inv.projectId);
+        const proj = projMap.get(normKey(inv.projectId));
         return {
           ...inv,
           projectLabel: proj ? `${proj.code} — ${proj.name}` : inv.projectId,
@@ -229,7 +243,7 @@ export class RelatoriosAvancadosModule {
 
     const inflowRows = [];
     allProjects.forEach((proj) => {
-      if (this.projectFilter !== 'all' && proj.id !== this.projectFilter && proj.code !== this.projectFilter) return;
+      if (!matchesSelectedProject(proj.id) && !matchesSelectedProject(proj.dbId) && !matchesSelectedProject(proj.code)) return;
       (proj.payments || []).forEach((pay) => {
         if (pay.status !== 'pago') return;
         const dt = pay.paidDate || pay.dueDate || '';
@@ -343,15 +357,15 @@ export class RelatoriosAvancadosModule {
         <div class="erp-dash-banner__actions" style="flex-wrap:wrap;">
           ${
             canManageCash
-              ? `<button type="button" class="erp-btn erp-btn--outline" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.25);" id="btnSetOpeningBalance">
+              ? `<button type="button" class="erp-btn erp-btn--outline" id="btnSetOpeningBalance">
                    ${ICONS.euro}<span>Saldo Inicial Caixa</span>
                  </button>
-                 <button type="button" class="erp-btn erp-btn--outline" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.25);" id="btnNewCashMovement">
+                 <button type="button" class="erp-btn erp-btn--outline" id="btnNewCashMovement">
                    ${ICONS.plus}<span>Movimento Caixa</span>
                  </button>`
               : ''
           }
-          <button type="button" class="erp-btn erp-btn--outline" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.25);" id="btnExportReportCsv">
+          <button type="button" class="erp-btn erp-btn--outline" id="btnExportReportCsv">
             ${ICONS.download}<span>Exportar CSV</span>
           </button>
           <button type="button" class="erp-btn erp-btn--primary" id="btnDownloadSparkPdf">

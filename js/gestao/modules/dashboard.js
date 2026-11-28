@@ -21,11 +21,15 @@ import { ICONS, showToast } from '../core/ui.js';
 
 export class DashboardModule {
   constructor(options = {}) {
+    this.dashView = 'all'; // 'all' | 'ranking' | 'charts' | 'operations'
     this.projectFilter = 'all'; // 'all' | 'em_andamento' | 'a_iniciar' | 'concluida'
     this.donutMode = 'status'; // 'status' | 'categories'
-    this.rankPeriod = 'month'; // 'month' | 'all'
+    this.rankPeriod = 'all'; // 'all' | 'month'
     this.rankSort = 'profit'; // 'profit' | 'share' | 'margin'
     this.rankStatus = 'all'; // 'all' | 'em_andamento' | 'concluida'
+    this.rankSearch = '';
+    this.expandedRankProjIds = new Set();
+    this._lastCtx = null;
     this.onNavigate = options.onNavigate || null;
     this.onQuickAction = options.onQuickAction || null;
   }
@@ -55,6 +59,7 @@ export class DashboardModule {
   }
 
   render(container, ctx) {
+    this._lastCtx = ctx;
     const state = store.getState();
     const { month } = ctx;
     const can = ctx.can || (() => true);
@@ -64,6 +69,10 @@ export class DashboardModule {
     const canViewRh = can('rh_funcionarios', 'ver');
     const canViewObras = can('op_obras', 'ver');
     const today = todayISO();
+
+    if (!canSeeDashValues && this.dashView === 'ranking') {
+      this.dashView = 'all';
+    }
 
     // Global Financials across all projects
     let totalContracted = 0;
@@ -139,6 +148,10 @@ export class DashboardModule {
       this.donutMode = 'status';
     }
 
+    const showCharts = this.dashView === 'all' || this.dashView === 'charts';
+    const showRanking = canSeeDashValues && (this.dashView === 'all' || this.dashView === 'ranking');
+    const showOperations = this.dashView === 'all' || this.dashView === 'operations';
+
     container.innerHTML = `
       <div class="erp-dash-banner">
         <div>
@@ -161,11 +174,45 @@ export class DashboardModule {
           }
           ${
             canCreateEmp
-              ? `<button type="button" class="erp-btn erp-btn--outline" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.22);" data-dash-quick="new-employee">
+              ? `<button type="button" class="erp-btn erp-btn--outline" data-dash-quick="new-employee">
                   ${ICONS.users}<span>Novo Funcionário</span>
                 </button>`
               : ''
           }
+          ${
+            canSeeDashValues
+              ? `<button type="button" class="erp-btn erp-btn--outline" data-dash-nav="relatorios-avancados">
+                  ${ICONS.euro}<span>Caixa &amp; Relatórios</span>
+                </button>`
+              : ''
+          }
+        </div>
+      </div>
+
+      <div class="erp-dash-viewbar">
+        <div class="erp-dash-viewtabs" role="tablist" aria-label="Secções do Dashboard">
+          <button type="button" class="erp-dash-viewtab ${this.dashView === 'all' ? 'is-active' : ''}" data-dash-view="all">
+            Visão Completa
+          </button>
+          ${
+            canSeeDashValues
+              ? `<button type="button" class="erp-dash-viewtab ${this.dashView === 'ranking' ? 'is-active' : ''}" data-dash-view="ranking">
+                  Ranking de Lucro &amp; Faturas
+                </button>`
+              : ''
+          }
+          <button type="button" class="erp-dash-viewtab ${this.dashView === 'charts' ? 'is-active' : ''}" data-dash-view="charts">
+            Gráficos &amp; Carteira
+          </button>
+          <button type="button" class="erp-dash-viewtab ${this.dashView === 'operations' ? 'is-active' : ''}" data-dash-view="operations">
+            Equipa &amp; Cobranças
+          </button>
+        </div>
+        <div class="erp-dash-viewmeta">
+          <span><strong>${state.projects.length}</strong> obra(s)</span>
+          ${canSeeDashValues ? `<span>·</span><span><strong>${totalInvoicesCount}</strong> fatura(s) ligadas</span>` : ''}
+          <span>·</span>
+          <span><strong>${activeEmployees.length}</strong> colaborador(es) ativos</span>
         </div>
       </div>
 
@@ -174,7 +221,7 @@ export class DashboardModule {
         ${
           canSeeDashValues
             ? `
-            <div class="erp-kpi-card erp-kpi-card--primary">
+            <div class="erp-kpi-card erp-kpi-card--interactive ${this.dashView === 'ranking' ? 'is-focused' : ''}" data-dash-focus="ranking" title="Ver Ranking de Lucro &amp; Faturas por Obra">
               <div class="erp-kpi-card__head">
                 <span class="erp-kpi-card__label">Carteira Contratada c/ IVA</span>
                 <span class="erp-kpi-card__icon">${ICONS.building}</span>
@@ -183,7 +230,7 @@ export class DashboardModule {
               <div class="erp-kpi-card__meta">Já entrou em Caixa: ${escapeHtml(formatCurrency(cashSummary.portfolioReceived))} (${overallPaidPct}% liquidado)</div>
             </div>
 
-            <div class="erp-kpi-card ${overdueInstallments.length > 0 ? 'erp-kpi-card--danger' : 'erp-kpi-card--warning'}">
+            <div class="erp-kpi-card erp-kpi-card--interactive ${this.dashView === 'charts' ? 'is-focused' : ''}" data-dash-focus="charts" title="Ver Gráficos Financeiros e Parcelas em Aberto">
               <div class="erp-kpi-card__head">
                 <span class="erp-kpi-card__label">A Receber das Carteiras</span>
                 <span class="erp-kpi-card__icon">${ICONS.clock}</span>
@@ -198,7 +245,7 @@ export class DashboardModule {
               </div>
             </div>
 
-            <div class="erp-kpi-card" style="cursor:pointer;" data-dash-nav="relatorios-avancados" title="Abrir Relatórios Avançados &amp; Caixa da Empresa">
+            <div class="erp-kpi-card erp-kpi-card--interactive" data-dash-nav="relatorios-avancados" title="Abrir Caixa Real da Empresa &amp; Relatórios Avançados">
               <div class="erp-kpi-card__head">
                 <span class="erp-kpi-card__label">Caixa Real da Empresa</span>
                 <span class="erp-kpi-card__icon">${ICONS.euro}</span>
@@ -207,7 +254,7 @@ export class DashboardModule {
               <div class="erp-kpi-card__meta">${totalInvoicesCount} fatura(s) -${escapeHtml(formatCurrency(cashSummary.invoicesOutflow))} · RH -${escapeHtml(formatCurrency(cashSummary.salariesOutflow + cashSummary.advancesOutflow))}</div>
             </div>
 
-            <div class="erp-kpi-card erp-kpi-card--success">
+            <div class="erp-kpi-card erp-kpi-card--interactive ${this.dashView === 'operations' ? 'is-focused' : ''}" data-dash-focus="operations" title="Focar Equipa, Assiduidade &amp; Cobranças">
               <div class="erp-kpi-card__head">
                 <span class="erp-kpi-card__label">Assiduidade (${escapeHtml(month)})</span>
                 <span class="erp-kpi-card__icon">${ICONS.checkCircle}</span>
@@ -217,7 +264,7 @@ export class DashboardModule {
             </div>
           `
             : `
-            <div class="erp-kpi-card erp-kpi-card--primary">
+            <div class="erp-kpi-card erp-kpi-card--interactive ${this.dashView === 'charts' ? 'is-focused' : ''}" data-dash-focus="charts">
               <div class="erp-kpi-card__head">
                 <span class="erp-kpi-card__label">Obras no Sistema</span>
                 <span class="erp-kpi-card__icon">${ICONS.building}</span>
@@ -226,7 +273,7 @@ export class DashboardModule {
               <div class="erp-kpi-card__meta">${ongoingCount} em andamento · ${plannedCount} a iniciar</div>
             </div>
 
-            <div class="erp-kpi-card">
+            <div class="erp-kpi-card erp-kpi-card--interactive ${this.dashView === 'operations' ? 'is-focused' : ''}" data-dash-focus="operations">
               <div class="erp-kpi-card__head">
                 <span class="erp-kpi-card__label">Equipa Ativa</span>
                 <span class="erp-kpi-card__icon">${ICONS.users}</span>
@@ -235,7 +282,7 @@ export class DashboardModule {
               <div class="erp-kpi-card__meta">Colaboradores registados em RH</div>
             </div>
 
-            <div class="erp-kpi-card erp-kpi-card--success">
+            <div class="erp-kpi-card erp-kpi-card--interactive" data-dash-focus="operations">
               <div class="erp-kpi-card__head">
                 <span class="erp-kpi-card__label">Assiduidade (${escapeHtml(month)})</span>
                 <span class="erp-kpi-card__icon">${ICONS.checkCircle}</span>
@@ -244,7 +291,7 @@ export class DashboardModule {
               <div class="erp-kpi-card__meta">${totalP} presenças · ${totalAbs} faltas (${activeEmployees.length} ativos)</div>
             </div>
 
-            <div class="erp-kpi-card">
+            <div class="erp-kpi-card erp-kpi-card--interactive" data-dash-focus="charts">
               <div class="erp-kpi-card__head">
                 <span class="erp-kpi-card__label">Execução Média das Obras</span>
                 <span class="erp-kpi-card__icon">${ICONS.chart}</span>
@@ -256,7 +303,15 @@ export class DashboardModule {
         }
       </div>
 
-      <!-- Row 2: Custom Bar Chart / Operational Progress + Donut Chart -->
+      ${
+        showRanking
+          ? this._renderProfitRankingPanel(projectStats, state, month, totalContracted)
+          : ''
+      }
+
+      ${
+        showCharts
+          ? `
       <div class="erp-dash-grid">
         <section class="erp-chart-card">
           <div class="erp-chart-card__head">
@@ -303,12 +358,13 @@ export class DashboardModule {
             ${this._renderDonutWidget(projectStats, canSeeDashValues)}
           </div>
         </section>
-      </div>
+      </div>`
+          : ''
+      }
 
-      <!-- Row 2.5: Interactive Project Profit Ranking & Portfolio Share -->
-      ${canSeeDashValues ? this._renderProfitRankingPanel(projectStats, state, month, totalContracted) : ''}
-
-      <!-- Row 3: HR Attendance Bars + Payment Deadlines / Operational Schedule Feed -->
+      ${
+        showOperations
+          ? `
       <div class="erp-dash-grid erp-dash-grid--equal">
         <section class="erp-chart-card">
           <div class="erp-chart-card__head">
@@ -339,7 +395,9 @@ export class DashboardModule {
             }
           </div>
         </section>
-      </div>
+      </div>`
+          : ''
+      }
 
       <div class="erp-chart-tooltip" id="erpChartTooltip"></div>
     `;
@@ -348,44 +406,89 @@ export class DashboardModule {
   }
 
   _renderProfitRankingPanel(projectStats, state, month, totalContracted) {
-    const manualCashMovs = (state.cashMovements || []).filter((m) => m.originType === 'manual');
-    const rankingRows = projectStats
+    const normRef = (v) => String(v || '').trim().toLowerCase();
+    const cashMovements = state.cashMovements || [];
+    const projectInvoices = state.projectInvoices || [];
+    const searchQuery = String(this.rankSearch || '').trim().toLowerCase();
+
+    const allRankingRows = projectStats
       .filter(({ proj }) => this.rankStatus === 'all' || proj.status === this.rankStatus)
       .map(({ proj, fin }) => {
-        const projRefs = new Set([proj.id, proj.code].filter(Boolean));
+        const projRefs = new Set([proj.id, proj.dbId, proj.code].map(normRef).filter(Boolean));
         let inflows = 0;
-        let inflowCount = 0;
+        const inflowItems = [];
+        let outflows = 0;
+        const invoiceItems = [];
+        const seenInvIds = new Set();
 
         (proj.payments || []).forEach((pay) => {
           if (pay.status !== 'pago') return;
           const dt = String(pay.paidDate || pay.dueDate || '');
           if (this.rankPeriod === 'month' && dt.slice(0, 7) !== month) return;
-          inflows += Number(pay.amount) || 0;
-          inflowCount += 1;
+          const amt = Number(pay.amount) || 0;
+          inflows += amt;
+          inflowItems.push({
+            label: pay.description || 'Recebimento de Cliente',
+            date: dt,
+            amount: amt,
+          });
         });
 
-        let outflows = 0;
-        let invoiceCount = 0;
-        (state.projectInvoices || []).forEach((inv) => {
-          if (!projRefs.has(inv.projectId)) return;
+        projectInvoices.forEach((inv) => {
+          if (!projRefs.has(normRef(inv.projectId))) return;
           const dt = String(inv.invoiceDate || inv.createdAt || '');
           if (this.rankPeriod === 'month' && dt.slice(0, 7) !== month) return;
-          outflows += Math.max(0, Number(inv.amount) || 0);
-          invoiceCount += 1;
+          const amt = Math.max(0, Number(inv.amount) || 0);
+          const invKey = normRef(inv.id);
+          if (invKey) seenInvIds.add(invKey);
+          outflows += amt;
+          invoiceItems.push({
+            label: `${inv.invoiceNumber ? `Fatura #${inv.invoiceNumber}` : 'Fatura de Obra'} · ${inv.supplier || 'Fornecedor'}`,
+            sub: inv.category || 'Material / Subempreiteiro',
+            date: dt,
+            amount: amt,
+          });
         });
 
-        manualCashMovs.forEach((m) => {
-          if (!projRefs.has(m.projectId)) return;
+        cashMovements.forEach((m) => {
+          if (!projRefs.has(normRef(m.projectId))) return;
           const dt = String(m.date || '');
           if (this.rankPeriod === 'month' && (m.month || dt.slice(0, 7)) !== month) return;
           const amt = Math.max(0, Number(m.amount) || 0);
-          if (m.type === 'entrada') {
-            inflows += amt;
-            inflowCount += 1;
-          } else {
-            outflows += amt;
+          if (m.originType === 'manual') {
+            if (m.type === 'entrada') {
+              inflows += amt;
+              inflowItems.push({
+                label: m.description || 'Entrada Manual Caixa',
+                date: dt,
+                amount: amt,
+              });
+            } else {
+              outflows += amt;
+              invoiceItems.push({
+                label: m.description || 'Despesa Caixa',
+                sub: m.category || 'Manual',
+                date: dt,
+                amount: amt,
+              });
+            }
+          } else if (m.originType === 'fatura_obra') {
+            const mKey = normRef(m.originId || m.id);
+            if (mKey && !seenInvIds.has(mKey)) {
+              seenInvIds.add(mKey);
+              outflows += amt;
+              invoiceItems.push({
+                label: m.description || 'Fatura de Obra (Caixa)',
+                sub: m.category || 'Fatura',
+                date: dt,
+                amount: amt,
+              });
+            }
           }
         });
+
+        invoiceItems.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+        inflowItems.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
         const netProfit = Number((inflows - outflows).toFixed(2));
         const marginPct = inflows > 0 ? (netProfit / inflows) * 100 : outflows > 0 ? -100 : 0;
@@ -395,14 +498,23 @@ export class DashboardModule {
           proj,
           fin,
           inflows: Number(inflows.toFixed(2)),
-          inflowCount,
+          inflowCount: inflowItems.length,
+          inflowItems,
           outflows: Number(outflows.toFixed(2)),
-          invoiceCount,
+          invoiceCount: invoiceItems.length,
+          invoiceItems,
           netProfit,
           marginPct,
           portfolioSharePct,
         };
       });
+
+    const rankingRows = searchQuery
+      ? allRankingRows.filter((r) => {
+          const hay = `${r.proj.code || ''} ${r.proj.name || ''} ${r.proj.clientName || ''}`.toLowerCase();
+          return hay.includes(searchQuery);
+        })
+      : allRankingRows;
 
     rankingRows.sort((a, b) => {
       if (this.rankSort === 'share') return b.portfolioSharePct - a.portfolioSharePct || b.netProfit - a.netProfit;
@@ -413,6 +525,7 @@ export class DashboardModule {
     const totalPeriodInflows = rankingRows.reduce((s, r) => s + r.inflows, 0);
     const totalPeriodOutflows = rankingRows.reduce((s, r) => s + r.outflows, 0);
     const totalPeriodProfit = totalPeriodInflows - totalPeriodOutflows;
+    const totalPeriodInvoices = rankingRows.reduce((s, r) => s + r.invoiceCount, 0);
     const leader = rankingRows[0] || null;
     const periodTag = this.rankPeriod === 'month' ? formatMonthLabel(month) : 'Acumulado Total';
 
@@ -421,12 +534,13 @@ export class DashboardModule {
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
             <h2 class="erp-panel__title">Ranking de Lucro por Obra &amp; Peso na Carteira</h2>
-            <p class="erp-panel__desc">Apuramento interativo (${escapeHtml(periodTag)}): Entradas recebidas da obra menos saídas de faturas/despesas, e representatividade na Carteira Contratada.</p>
+            <p class="erp-panel__desc">Apuramento conectado à base de dados (${escapeHtml(periodTag)}): clique numa linha para expandir as faturas e recebimentos dessa obra.</p>
           </div>
           <div class="erp-rank-controls">
+            <input type="search" id="dashRankSearch" class="erp-rank-search" placeholder="Filtrar obra ou cliente..." value="${escapeHtml(this.rankSearch)}" />
             <div class="erp-pill-switch">
-              <button type="button" class="${this.rankPeriod === 'month' ? 'is-active' : ''}" data-rank-period="month">Mensal (${escapeHtml(month)})</button>
               <button type="button" class="${this.rankPeriod === 'all' ? 'is-active' : ''}" data-rank-period="all">Acumulado</button>
+              <button type="button" class="${this.rankPeriod === 'month' ? 'is-active' : ''}" data-rank-period="month">Mensal (${escapeHtml(month)})</button>
             </div>
             <div class="erp-pill-switch">
               <button type="button" class="${this.rankSort === 'profit' ? 'is-active' : ''}" data-rank-sort="profit">Maior Lucro</button>
@@ -451,7 +565,7 @@ export class DashboardModule {
           <div class="erp-rank-strip__item">
             <span class="erp-cell-sub">Entradas:</span>
             <strong style="color:var(--erp-success);">+${escapeHtml(formatCurrency(totalPeriodInflows))}</strong>
-            <span class="erp-cell-sub">· Saídas:</span>
+            <span class="erp-cell-sub">· Saídas (${totalPeriodInvoices} fat.):</span>
             <strong style="color:var(--erp-danger);">-${escapeHtml(formatCurrency(totalPeriodOutflows))}</strong>
           </div>
           ${
@@ -479,7 +593,7 @@ export class DashboardModule {
                   <th style="text-align:right">Entradas (${escapeHtml(this.rankPeriod === 'month' ? month : 'Total')})</th>
                   <th style="text-align:right">Saídas (Faturas/Desp.)</th>
                   <th style="text-align:right">Lucro Gerado</th>
-                  <th style="text-align:right">Abrir</th>
+                  <th style="text-align:right">Ações</th>
                 </tr>
               </thead>
               <tbody>
@@ -490,6 +604,7 @@ export class DashboardModule {
                     const shareStr = `${r.portfolioSharePct.toFixed(1).replace('.', ',')}%`;
                     const barW = Math.min(100, Math.max(0, r.portfolioSharePct));
                     const marginStr = `${r.marginPct >= 0 ? '+' : ''}${Math.round(r.marginPct)}%`;
+                    const isExpanded = this.expandedRankProjIds.has(r.proj.id);
                     const statusLabel =
                       r.proj.status === 'concluida'
                         ? 'Concluída'
@@ -497,10 +612,10 @@ export class DashboardModule {
                           ? 'A Iniciar'
                           : 'Em Andamento';
                     return `
-                    <tr class="erp-rank-row" data-dash-open-proj="${escapeHtml(r.proj.id)}" data-dash-proj-status="${escapeHtml(r.proj.status)}" title="Clique para abrir detalhes financeiros da obra ${escapeHtml(r.proj.code)}">
+                    <tr class="erp-rank-row ${isExpanded ? 'is-expanded' : ''}" data-toggle-rank-proj="${escapeHtml(r.proj.id)}" title="Clique para ver faturas e recebimentos desta obra">
                       <td><span class="erp-rank-badge ${rankCls}">${pos}.º</span></td>
                       <td>
-                        <div class="erp-cell-title">${escapeHtml(r.proj.code)} — ${escapeHtml(r.proj.name)}</div>
+                        <div class="erp-cell-title">${isExpanded ? '▾' : '▸'} ${escapeHtml(r.proj.code)} — ${escapeHtml(r.proj.name)}</div>
                         <div class="erp-cell-sub">${escapeHtml(r.proj.clientName || 'Cliente')} · ${escapeHtml(statusLabel)}</div>
                       </td>
                       <td>
@@ -528,10 +643,62 @@ export class DashboardModule {
                           Margem ${marginStr}
                         </span>
                       </td>
-                      <td style="text-align:right;">
-                        <button type="button" class="erp-btn erp-btn--outline erp-btn--sm">Ver Obra</button>
+                      <td style="text-align:right;white-space:nowrap;">
+                        <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" data-dash-open-proj="${escapeHtml(r.proj.id)}" data-dash-proj-status="${escapeHtml(r.proj.status)}">Ver Obra</button>
                       </td>
-                    </tr>`;
+                    </tr>
+                    ${
+                      isExpanded
+                        ? `<tr class="erp-rank-drawer-row">
+                             <td colspan="7">
+                               <div class="erp-rank-drawer">
+                                 <div class="erp-rank-drawer__col">
+                                   <div class="erp-rank-drawer__title">Saídas de Faturas &amp; Despesas (${r.invoiceItems.length})</div>
+                                   ${
+                                     r.invoiceItems.length === 0
+                                       ? `<div class="erp-cell-sub">Nenhuma fatura ou despesa registada nesta obra (${escapeHtml(periodTag)}).</div>`
+                                       : `<div class="erp-rank-drawer__list">
+                                            ${r.invoiceItems
+                                              .map(
+                                                (inv) => `
+                                              <div class="erp-rank-drawer__item">
+                                                <div>
+                                                  <div style="font-weight:600;color:var(--erp-heading);">${escapeHtml(inv.label)}</div>
+                                                  <div class="erp-cell-sub">${escapeHtml(inv.sub)} · ${inv.date ? escapeHtml(formatDatePT(inv.date)) : 'Sem data'}</div>
+                                                </div>
+                                                <strong style="color:var(--erp-danger);white-space:nowrap;">- ${escapeHtml(formatCurrency(inv.amount))}</strong>
+                                              </div>`
+                                              )
+                                              .join('')}
+                                          </div>`
+                                   }
+                                 </div>
+                                 <div class="erp-rank-drawer__col">
+                                   <div class="erp-rank-drawer__title">Entradas Recebidas da Obra (${r.inflowItems.length})</div>
+                                   ${
+                                     r.inflowItems.length === 0
+                                       ? `<div class="erp-cell-sub">Nenhum recebimento liquidado nesta obra (${escapeHtml(periodTag)}).</div>`
+                                       : `<div class="erp-rank-drawer__list">
+                                            ${r.inflowItems
+                                              .map(
+                                                (rec) => `
+                                              <div class="erp-rank-drawer__item">
+                                                <div>
+                                                  <div style="font-weight:600;color:var(--erp-heading);">${escapeHtml(rec.label)}</div>
+                                                  <div class="erp-cell-sub">${rec.date ? escapeHtml(formatDatePT(rec.date)) : 'Sem data'}</div>
+                                                </div>
+                                                <strong style="color:var(--erp-success);white-space:nowrap;">+ ${escapeHtml(formatCurrency(rec.amount))}</strong>
+                                              </div>`
+                                              )
+                                              .join('')}
+                                          </div>`
+                                   }
+                                 </div>
+                               </div>
+                             </td>
+                           </tr>`
+                        : ''
+                    }`;
                   })
                   .join('')}
               </tbody>
@@ -886,6 +1053,44 @@ export class DashboardModule {
   }
 
   _bindEvents(container, state) {
+    container.querySelectorAll('[data-dash-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.dashView = btn.dataset.dashView;
+        if (this._lastCtx) this.render(container, this._lastCtx);
+      });
+    });
+
+    container.querySelectorAll('[data-dash-focus]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const nextView = card.dataset.dashFocus;
+        this.dashView = this.dashView === nextView ? 'all' : nextView;
+        if (this._lastCtx) this.render(container, this._lastCtx);
+      });
+    });
+
+    const rankSearchEl = container.querySelector('#dashRankSearch');
+    rankSearchEl?.addEventListener('input', (e) => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      this.rankSearch = e.target.value;
+      if (this._lastCtx) {
+        this.render(container, this._lastCtx);
+        const restored = container.querySelector('#dashRankSearch');
+        if (restored) {
+          restored.focus();
+          restored.setSelectionRange(pos, pos);
+        }
+      }
+    });
+
+    container.querySelectorAll('[data-toggle-rank-proj]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const projId = row.dataset.toggleRankProj;
+        if (this.expandedRankProjIds.has(projId)) this.expandedRankProjIds.delete(projId);
+        else this.expandedRankProjIds.add(projId);
+        if (this._lastCtx) this.render(container, this._lastCtx);
+      });
+    });
+
     container.querySelectorAll('[data-chart-pfilter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.projectFilter = btn.dataset.chartPfilter;
@@ -936,7 +1141,8 @@ export class DashboardModule {
     });
 
     container.querySelectorAll('[data-dash-open-proj]').forEach((item) => {
-      item.addEventListener('click', () => {
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
         const st = item.dataset.dashProjStatus;
         const route = st === 'concluida' ? 'op-concluidas' : st === 'a_iniciar' ? 'op-iniciar' : 'op-andamento';
         if (typeof this.onNavigate === 'function') {

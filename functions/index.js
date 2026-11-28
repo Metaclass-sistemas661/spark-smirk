@@ -823,7 +823,7 @@ function redactSnapshotForProfile(rawSnapshot, profile) {
     snap.attachedReceipts = [];
   }
 
-  if (!canSeeOpValues) {
+  if (!canSeeOpValues && !hasModuleAction(profile, 'dashboard', 'valores')) {
     if (Array.isArray(snap.projects)) {
       snap.projects = snap.projects.map((proj) => ({
         ...proj,
@@ -2563,13 +2563,14 @@ exports.api = onRequest(
           hasModuleAction(ctx.profile, 'rh_funcionarios', 'ordenados') ||
           hasModuleAction(ctx.profile, 'rh_funcionarios', 'pagamentos');
         const canRecibosVer = hasModuleAction(ctx.profile, 'rh_recibos', 'ver');
-        const canOpVer = hasModuleAction(ctx.profile, 'op_obras', 'ver');
+        const canDashValores = hasModuleAction(ctx.profile, 'dashboard', 'valores');
+        const canOpVer = hasModuleAction(ctx.profile, 'op_obras', 'ver') || canDashValores;
 
         // ── GET /api/erp/bootstrap ───────────────────────────────────────────
         if (req.method === 'GET' && requestPath === '/api/erp/bootstrap') {
           const { data: snapshot, error: snapErr } = await supabaseAdmin.rpc('spark_erp_snapshot', {
             p_include_rh: canIncludeRh,
-            p_include_payslips: canRecibosVer,
+            p_include_payslips: canRecibosVer || canDashValores,
             p_include_projects: canOpVer,
           });
 
@@ -2579,6 +2580,43 @@ exports.api = onRequest(
               message: 'Não foi possível carregar os registos da base de dados.',
             });
             return;
+          }
+
+          let resolvedInvoices = Array.isArray(snapshot?.projectInvoices) ? snapshot.projectInvoices : [];
+          if (canOpVer && resolvedInvoices.length === 0) {
+            try {
+              const { data: rawInvRows } = await supabaseAdmin
+                .schema('operacional')
+                .from('faturas_obras')
+                .select('id, codigo_fatura, obra_id, numero_fatura, fornecedor, fornecedor_nif, categoria, data_fatura, valor, observacoes, nome_ficheiro, tipo_mime, tamanho_bytes, caminho_storage, criado_em')
+                .order('data_fatura', { ascending: false });
+              if (Array.isArray(rawInvRows) && rawInvRows.length > 0) {
+                const { data: rawProjRows } = await supabaseAdmin
+                  .schema('operacional')
+                  .from('obras')
+                  .select('id, codigo_obra');
+                const idToCode = new Map((rawProjRows || []).map((o) => [o.id, o.codigo_obra]));
+                resolvedInvoices = rawInvRows.map((fo) => ({
+                  id: fo.codigo_fatura || fo.id,
+                  dbId: fo.id,
+                  projectId: idToCode.get(fo.obra_id) || fo.obra_id,
+                  invoiceNumber: fo.numero_fatura,
+                  supplier: fo.fornecedor,
+                  supplierNif: fo.fornecedor_nif || '',
+                  category: fo.categoria || 'Materiais de Construção',
+                  invoiceDate: fo.data_fatura ? String(fo.data_fatura).slice(0, 10) : '',
+                  amount: Number(fo.valor) || 0,
+                  notes: fo.observacoes || '',
+                  fileName: fo.nome_ficheiro || '',
+                  fileType: fo.tipo_mime || '',
+                  fileSize: Number(fo.tamanho_bytes) || 0,
+                  hasFile: Boolean(fo.caminho_storage),
+                  createdAt: fo.criado_em ? String(fo.criado_em).slice(0, 10) : '',
+                }));
+              }
+            } catch {
+              // Ignora fallback caso schema não esteja acessível
+            }
           }
 
           const candidates = canRhVer ? await loadCandidatesList(supabaseAdmin) : [];
@@ -2601,6 +2639,7 @@ exports.api = onRequest(
                 cashOpeningBalance: 0,
                 cashOpeningNote: '',
               }),
+              projectInvoices: resolvedInvoices,
               candidates,
             },
             ctx.profile

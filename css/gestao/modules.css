@@ -894,7 +894,7 @@
   }
 }
 
-/* ── Conta Pessoal & Configurações (Enterprise) ── */
+/* ── Conta Pessoal & Configurações (Integrada em Caixa Única Ponta a Ponta) ── */
 .erp-account-hero {
   position: relative;
   display: flex;
@@ -903,12 +903,12 @@
   flex-wrap: wrap;
   gap: 20px;
   padding: 22px 24px;
-  margin-bottom: 20px;
-  border-radius: var(--erp-radius-lg);
-  border: 1px solid var(--erp-border);
-  border-top: 3px solid var(--erp-primary);
-  background: linear-gradient(135deg, var(--erp-surface) 0%, var(--erp-surface-alt) 100%);
-  box-shadow: var(--erp-shadow-sm);
+  margin-bottom: 0;
+  border: none;
+  border-bottom: 1px solid var(--erp-border);
+  border-radius: 0;
+  background: var(--erp-surface);
+  box-shadow: none;
 }
 
 .erp-account-hero__identity {
@@ -1000,14 +1000,28 @@
 .erp-account-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
+  gap: 0;
+  align-items: stretch;
+}
+
+.erp-content .erp-account-grid > .erp-panel {
+  border-right: 1px solid var(--erp-border);
+  border-bottom: none;
 }
 
 .erp-account-side-stack {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 0;
+}
+
+.erp-content .erp-smart-banner {
+  border-radius: 0;
+  border-top: none;
+  border-right: none;
+  border-left: 3px solid var(--erp-primary);
+  margin: 0;
+  padding: 12px 24px;
 }
 
 .erp-panel__head-flex {
