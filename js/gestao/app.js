@@ -239,10 +239,7 @@ class ErpApp {
     }
 
     if (this.searchInput) {
-      this.searchInput.addEventListener('input', () => {
-        this.search = this.searchInput.value;
-        this.render();
-      });
+      this._bindGlobalSearch();
     }
 
     document.querySelectorAll('[data-route]').forEach((btn) => {
@@ -506,6 +503,242 @@ class ErpApp {
         window.location.replace('/login/?reason=logged_out');
       }
     });
+  }
+
+  _bindGlobalSearch() {
+    const input = this.searchInput;
+    const host = input?.parentElement;
+    if (!input || !host) return;
+
+    const dropdown = document.createElement('div');
+    dropdown.id = 'erpGlobalSearchDropdown';
+    dropdown.className = 'erp-global-search-dropdown';
+    dropdown.setAttribute('role', 'listbox');
+    host.appendChild(dropdown);
+
+    let debounceTimer = null;
+    let activeAbort = null;
+    let currentItems = [];
+    let selectedIdx = -1;
+
+    const closeDropdown = () => {
+      dropdown.classList.remove('is-open');
+      selectedIdx = -1;
+    };
+
+    const getLocalPreview = (rawQ) => {
+      const q = rawQ.trim().toLowerCase();
+      if (q.length < 2) return [];
+      const st = store.getState();
+      const hits = [];
+
+      if (hasPermission(this.currentProfile, 'rh_funcionarios', 'ver')) {
+        (st.employees || []).forEach((emp) => {
+          const hay = `${emp.name || ''} ${emp.nif || ''} ${emp.niss || ''} ${emp.role || ''} ${emp.department || ''} ${emp.phone || ''} ${emp.email || ''} ${emp.id || ''}`.toLowerCase();
+          if (hay.includes(q)) {
+            hits.push({
+              group: 'employees',
+              groupLabel: 'Colaboradores (RH)',
+              id: emp.id,
+              targetId: emp.id,
+              title: emp.name,
+              subtitle: `${emp.role || 'Colaborador'} · ${emp.department || 'Geral'}`,
+              meta: [emp.nif ? `NIF ${emp.nif}` : '', emp.phone || '', emp.email || ''].filter(Boolean).join(' · '),
+              badge: emp.status === 'ativo' ? 'Ativo' : 'Inativo',
+              route: 'rh-funcionarios',
+            });
+          }
+        });
+      }
+
+      if (hasPermission(this.currentProfile, 'op_obras', 'ver')) {
+        (st.projects || []).forEach((proj) => {
+          const hay = `${proj.code || ''} ${proj.name || ''} ${proj.clientName || ''} ${proj.clientNif || ''} ${proj.district || ''}`.toLowerCase();
+          if (hay.includes(q)) {
+            const route = proj.status === 'concluida' ? 'op-concluidas' : proj.status === 'a_iniciar' ? 'op-iniciar' : 'op-andamento';
+            hits.push({
+              group: 'projects',
+              groupLabel: 'Obras / Carteiras',
+              id: proj.id,
+              targetId: proj.id,
+              title: `${proj.code} — ${proj.name}`,
+              subtitle: `Cliente: ${proj.clientName || '—'} · ${proj.district || ''}`,
+              meta: proj.clientNif ? `NIF ${proj.clientNif}` : '',
+              badge: proj.status === 'concluida' ? 'Concluída' : proj.status === 'a_iniciar' ? 'A Iniciar' : 'Em Andamento',
+              route,
+            });
+          }
+        });
+      }
+
+      return hits.slice(0, 12);
+    };
+
+    const renderResults = (items, loading = false, queryStr = '') => {
+      currentItems = items;
+      selectedIdx = items.length > 0 ? 0 : -1;
+
+      if (!queryStr || queryStr.trim().length < 2) {
+        closeDropdown();
+        return;
+      }
+
+      if (items.length === 0) {
+        dropdown.innerHTML = `<div class="erp-global-search-status">${
+          loading
+            ? 'A pesquisar em toda a base de dados...'
+            : `Nenhum registo encontrado para "${escapeHtml(queryStr)}".`
+        }</div>`;
+        dropdown.classList.add('is-open');
+        return;
+      }
+
+      const grouped = new Map();
+      items.forEach((it, idx) => {
+        const key = it.groupLabel || it.group || 'Resultados';
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key).push({ ...it, _idx: idx });
+      });
+
+      const sectionsHtml = [...grouped.entries()]
+        .map(
+          ([label, list]) => `
+          <div>
+            <div class="erp-global-search-group__title">${escapeHtml(label)} (${list.length})</div>
+            ${list
+              .map(
+                (it) => `
+              <button type="button" class="erp-global-search-item ${it._idx === selectedIdx ? 'is-selected' : ''}" data-gs-idx="${it._idx}" role="option">
+                <div class="erp-global-search-item__main">
+                  <div class="erp-global-search-item__title">${escapeHtml(it.title)}</div>
+                  <div class="erp-global-search-item__sub">${escapeHtml(it.subtitle || '')}${it.meta ? ` · ${escapeHtml(it.meta)}` : ''}</div>
+                </div>
+                ${it.badge ? `<span class="erp-badge erp-badge--neutral">${escapeHtml(it.badge)}</span>` : ''}
+              </button>`
+              )
+              .join('')}
+          </div>`
+        )
+        .join('');
+
+      dropdown.innerHTML = `
+        ${loading ? '<div class="erp-global-search-status">A sincronizar resultados completos do banco...</div>' : ''}
+        ${sectionsHtml}
+      `;
+      dropdown.classList.add('is-open');
+
+      dropdown.querySelectorAll('[data-gs-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = currentItems[Number(btn.dataset.gsIdx)];
+          if (item) {
+            closeDropdown();
+            this._openGlobalSearchResult(item);
+          }
+        });
+      });
+    };
+
+    const runSearch = () => {
+      const q = input.value.trim();
+      if (q.length < 2) {
+        closeDropdown();
+        return;
+      }
+
+      const localHits = getLocalPreview(q);
+      renderResults(localHits, true, q);
+
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(async () => {
+        if (activeAbort) activeAbort.abort();
+        activeAbort = new window.AbortController();
+        try {
+          const res = await authenticatedApiFetch(`/api/erp/search?q=${encodeURIComponent(q)}`, {
+            method: 'GET',
+            signal: activeAbort.signal,
+          });
+          if (input.value.trim() !== q) return;
+          const serverHits = Array.isArray(res?.results) ? res.results : [];
+          const merged = [];
+          const seen = new Set();
+          [...serverHits, ...localHits].forEach((it) => {
+            const key = `${it.group}:${it.id}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              merged.push(it);
+            }
+          });
+          renderResults(merged, false, q);
+        } catch (err) {
+          if (err?.name !== 'AbortError') {
+            renderResults(localHits, false, q);
+          }
+        }
+      }, 220);
+    };
+
+    input.addEventListener('input', runSearch);
+    input.addEventListener('focus', () => {
+      if (input.value.trim().length >= 2) runSearch();
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (!dropdown.classList.contains('is-open') || currentItems.length === 0) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        selectedIdx = (selectedIdx + 1) % currentItems.length;
+        dropdown.querySelectorAll('[data-gs-idx]').forEach((el) => {
+          el.classList.toggle('is-selected', Number(el.dataset.gsIdx) === selectedIdx);
+        });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        selectedIdx = (selectedIdx - 1 + currentItems.length) % currentItems.length;
+        dropdown.querySelectorAll('[data-gs-idx]').forEach((el) => {
+          el.classList.toggle('is-selected', Number(el.dataset.gsIdx) === selectedIdx);
+        });
+      } else if (e.key === 'Enter' && selectedIdx >= 0) {
+        e.preventDefault();
+        const chosen = currentItems[selectedIdx];
+        if (chosen) {
+          closeDropdown();
+          this._openGlobalSearchResult(chosen);
+        }
+      } else if (e.key === 'Escape') {
+        closeDropdown();
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!host.contains(e.target)) {
+        closeDropdown();
+      }
+    });
+  }
+
+  _openGlobalSearchResult(item) {
+    const targetRoute = item?.route;
+    if (targetRoute && this._canAccessRoute(targetRoute)) {
+      this.activeRoute = targetRoute;
+      if (item.group === 'employees') {
+        this.rhFuncionarios.viewMode = 'directory';
+      } else if (item.group === 'cash') {
+        this.relatoriosAvancados.viewMode = 'cash';
+      }
+      this.render();
+    } else if (targetRoute && !this._canAccessRoute(targetRoute)) {
+      showToast('Sem permissão para abrir este registo.', 'warning');
+      return;
+    }
+
+    if (item.group === 'employees' && item.targetId) {
+      this.rhFuncionarios.openEmployeeById(item.targetId);
+    } else if (item.group === 'projects' && item.targetId) {
+      this.opObras.openProjectDetail(item.targetId, 'overview');
+    } else if (item.group === 'invoices' && (item.projectId || item.targetId)) {
+      this.opObras.openProjectDetail(item.projectId || item.targetId, 'invoices');
+    } else if (item.group === 'payslips' && item.employeeId) {
+      this.rhRecibos.focusEmployeeYear(item.employeeId, String(item.month || this.month).slice(0, 4));
+    }
   }
 
   _bindInactivityWatch() {

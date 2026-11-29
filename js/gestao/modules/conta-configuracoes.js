@@ -22,15 +22,6 @@ import {
   validateStrongPassword,
 } from '../../shared/supabase-client.js';
 
-const LOCAL_ICONS = {
-  userCard:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
-  shield:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>',
-  sliders:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
-};
-
 function formatAuditDate(isoValue) {
   if (!isoValue) return 'Sem registo';
   const raw = String(isoValue);
@@ -120,22 +111,11 @@ export class ContaConfiguracoesModule {
         </div>
       </div>
 
-      <div class="erp-account-grid">
-        <section class="erp-panel">
-          <div class="erp-panel__header">
-            <div class="erp-panel__head-flex">
-              <span class="erp-panel__icon">${LOCAL_ICONS.userCard}</span>
-              <div class="erp-panel__title-group">
-                <h3 class="erp-panel__title">Dados Cadastrais &amp; Contacto</h3>
-                <p class="erp-panel__desc">
-                  Informação pessoal sincronizada diretamente com a tabela de perfis no Supabase.
-                </p>
-              </div>
-            </div>
-            <span class="erp-badge erp-badge--success">Base de Dados Ativa</span>
-          </div>
-
-          <div class="erp-panel__body">
+      <section class="erp-panel">
+        <div class="erp-panel__body" style="padding:24px 26px;">
+          <!-- 1. Dados Cadastrais & Contacto -->
+          <div class="erp-form-section">
+            <div class="erp-form-section__title">1. Identificação, Dados Cadastrais &amp; Contacto (Base de Dados)</div>
             <div class="erp-account-identity-bar">
               <div class="erp-account-id-tile">
                 <div class="erp-account-id-tile__label">Identificador Login</div>
@@ -176,7 +156,7 @@ export class ContaConfiguracoesModule {
                     placeholder="nome@empresa.pt"
                   />
                   <span class="erp-field__hint">
-                    Ao guardar, o endereço fica também associado à sua autenticação Supabase para recuperação de conta.
+                    Ao guardar, o endereço fica associado ao seu perfil no Supabase para recuperação de conta.
                   </span>
                 </div>
 
@@ -241,7 +221,7 @@ export class ContaConfiguracoesModule {
               <div class="erp-form-error" id="accProfileError" hidden></div>
 
               <div class="erp-account-actions">
-                <span class="erp-cell-sub">Alterações ficam registadas em auditoria.</span>
+                <span class="erp-cell-sub">Alterações ficam registadas em auditoria na base de dados.</span>
                 <button type="submit" class="erp-btn erp-btn--primary" id="btnSaveAccountProfile">
                   ${ICONS.checkCircle}
                   <span>Guardar Dados na Base de Dados</span>
@@ -249,209 +229,170 @@ export class ContaConfiguracoesModule {
               </div>
             </form>
           </div>
-        </section>
 
-        <div class="erp-account-side-stack">
-          <section class="erp-panel">
-            <div class="erp-panel__header">
-              <div class="erp-panel__head-flex">
-                <span class="erp-panel__icon erp-panel__icon--info">${LOCAL_ICONS.shield}</span>
-                <div class="erp-panel__title-group">
-                  <h3 class="erp-panel__title">Segurança &amp; Palavra-passe</h3>
-                  <p class="erp-panel__desc">
-                    Atualize a palavra-passe de acesso com encriptação Supabase Auth.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div class="erp-panel__body">
-              <form id="formAccountPassword" novalidate>
-                <div class="erp-form-grid">
-                  <div class="erp-field erp-field--full">
-                    <label for="accNewPassword">Nova Palavra-passe *</label>
-                    <div class="erp-pw-input-wrap">
-                      <input
-                        id="accNewPassword"
-                        name="new_password"
-                        type="password"
-                        autocomplete="new-password"
-                        placeholder="Mínimo 8 caracteres fortes"
-                      />
-                      <button type="button" class="erp-pw-toggle" data-toggle-acc-pw="accNewPassword">MOSTRAR</button>
-                    </div>
-                  </div>
-
-                  <div class="erp-field erp-field--full">
-                    <label for="accConfirmPassword">Confirmar Nova Palavra-passe *</label>
-                    <div class="erp-pw-input-wrap">
-                      <input
-                        id="accConfirmPassword"
-                        name="confirm_password"
-                        type="password"
-                        autocomplete="new-password"
-                        placeholder="Repita exatamente a nova palavra-passe"
-                      />
-                      <button type="button" class="erp-pw-toggle" data-toggle-acc-pw="accConfirmPassword">MOSTRAR</button>
-                    </div>
+          <!-- 2. Segurança & Palavra-passe -->
+          <div class="erp-form-section">
+            <div class="erp-form-section__title">2. Segurança &amp; Alteração de Palavra-passe</div>
+            <form id="formAccountPassword" novalidate>
+              <div class="erp-form-grid">
+                <div class="erp-field">
+                  <label for="accNewPassword">Nova Palavra-passe *</label>
+                  <div class="erp-pw-input-wrap">
+                    <input
+                      id="accNewPassword"
+                      name="new_password"
+                      type="password"
+                      autocomplete="new-password"
+                      placeholder="Mínimo 8 caracteres fortes"
+                    />
+                    <button type="button" class="erp-pw-toggle" data-toggle-acc-pw="accNewPassword">MOSTRAR</button>
                   </div>
                 </div>
 
-                <div class="erp-pw-meter">
-                  <div class="erp-pw-meter__track">
-                    <div class="erp-pw-meter__fill" id="accPwMeterFill"></div>
+                <div class="erp-field">
+                  <label for="accConfirmPassword">Confirmar Nova Palavra-passe *</label>
+                  <div class="erp-pw-input-wrap">
+                    <input
+                      id="accConfirmPassword"
+                      name="confirm_password"
+                      type="password"
+                      autocomplete="new-password"
+                      placeholder="Repita exatamente a nova palavra-passe"
+                    />
+                    <button type="button" class="erp-pw-toggle" data-toggle-acc-pw="accConfirmPassword">MOSTRAR</button>
                   </div>
-                  <span class="erp-pw-meter__label" id="accPwMeterLabel">Por definir</span>
-                </div>
-
-                <ul class="erp-pw-checklist" id="accPwChecklist" style="margin-top:12px;">
-                  <li data-rule="minLen">Mínimo 8 caracteres</li>
-                  <li data-rule="upper">Letra maiúscula (A–Z)</li>
-                  <li data-rule="lower">Letra minúscula (a–z)</li>
-                  <li data-rule="number">Pelo menos 1 número (0–9)</li>
-                  <li data-rule="special">Carácter especial (!@#$...)</li>
-                  <li data-rule="match">Palavras-passe coincidem</li>
-                </ul>
-
-                <div class="erp-form-error" id="accPasswordError" hidden></div>
-
-                <div class="erp-account-actions">
-                  <span class="erp-cell-sub">Sessão permanece ativa</span>
-                  <button type="submit" class="erp-btn erp-btn--primary" id="btnSaveAccountPassword">
-                    ${ICONS.checkCircle}
-                    <span>Atualizar Palavra-passe</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          </section>
-
-          <section class="erp-panel">
-            <div class="erp-panel__header">
-              <div class="erp-panel__head-flex">
-                <span class="erp-panel__icon">${LOCAL_ICONS.sliders}</span>
-                <div class="erp-panel__title-group">
-                  <h3 class="erp-panel__title">Preferências &amp; Auditoria da Conta</h3>
-                  <p class="erp-panel__desc">
-                    Ajustes visuais do posto de trabalho e rastreio de sessão.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div class="erp-panel__body">
-              <div class="erp-pref-list">
-                <div class="erp-pref-row">
-                  <div>
-                    <div class="erp-pref-row__title">Tema da Interface</div>
-                    <div class="erp-pref-row__desc" id="accThemeStatus">${isDarkTheme ? 'Modo Escuro Executivo ativo' : 'Modo Claro Executivo ativo'}</div>
-                  </div>
-                  <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" id="btnAccSwitchTheme">
-                    ${isDarkTheme ? 'Mudar para Claro' : 'Mudar para Escuro'}
-                  </button>
-                </div>
-
-                <div class="erp-pref-row">
-                  <div>
-                    <div class="erp-pref-row__title">Privacidade Financeira (€)</div>
-                    <div class="erp-pref-row__desc" id="accPrivacyStatus">${isPrivacyMasked ? 'Valores monetários ocultados no ecrã' : 'Valores monetários visíveis no ecrã'}</div>
-                  </div>
-                  <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" id="btnAccSwitchPrivacy">
-                    ${isPrivacyMasked ? 'Mostrar Valores' : 'Ocultar Valores'}
-                  </button>
                 </div>
               </div>
 
-              <div class="erp-account-audit">
-                <div>
-                  <div class="erp-account-id-tile__label">Último Acesso</div>
-                  <div class="erp-cell-title">${escapeHtml(formatAuditDate(profile.ultimo_login_em || currentUser?.last_sign_in_at))}</div>
+              <div class="erp-pw-meter">
+                <div class="erp-pw-meter__track">
+                  <div class="erp-pw-meter__fill" id="accPwMeterFill"></div>
                 </div>
-                <div>
-                  <div class="erp-account-id-tile__label">Última Alteração de Senha</div>
-                  <div class="erp-cell-title">${escapeHtml(formatAuditDate(profile.senha_alterada_em))}</div>
-                </div>
-                <div>
-                  <div class="erp-account-id-tile__label">Email de Autenticação</div>
-                  <div class="erp-cell-sub" style="word-break:break-all;">${escapeHtml(rawEmail || '—')}</div>
-                </div>
-                <div>
-                  <div class="erp-account-id-tile__label">Estado de Segurança</div>
-                  <div class="erp-cell-sub">${profile.senha_provisoria ? 'Senha provisória pendente' : 'Palavra-passe definitiva'}</div>
-                </div>
+                <span class="erp-pw-meter__label" id="accPwMeterLabel">Por definir</span>
               </div>
-            </div>
-          </section>
+
+              <ul class="erp-pw-checklist" id="accPwChecklist" style="margin-top:12px;">
+                <li data-rule="minLen">Mínimo 8 caracteres</li>
+                <li data-rule="upper">Letra maiúscula (A–Z)</li>
+                <li data-rule="lower">Letra minúscula (a–z)</li>
+                <li data-rule="number">Pelo menos 1 número (0–9)</li>
+                <li data-rule="special">Carácter especial (!@#$...)</li>
+                <li data-rule="match">Palavras-passe coincidem</li>
+              </ul>
+
+              <div class="erp-form-error" id="accPasswordError" hidden></div>
+
+              <div class="erp-account-actions">
+                <span class="erp-cell-sub">Encriptação Supabase Auth · Sessão permanece ativa</span>
+                <button type="submit" class="erp-btn erp-btn--primary" id="btnSaveAccountPassword">
+                  ${ICONS.checkCircle}
+                  <span>Atualizar Palavra-passe</span>
+                </button>
+              </div>
+            </form>
+          </div>
 
           ${
             canConfigureCashAlert
-              ? `<section class="erp-panel">
-                  <div class="erp-panel__header">
-                    <div class="erp-panel__head-flex">
-                      <span class="erp-panel__icon erp-panel__icon--info">${ICONS.euro}</span>
-                      <div class="erp-panel__title-group">
-                        <h3 class="erp-panel__title">Alerta Inteligente de Caixa Baixo</h3>
-                        <p class="erp-panel__desc">
-                          Defina na base de dados o saldo mínimo de segurança da empresa para receber pop-up automático de alerta financeiro.
-                        </p>
-                      </div>
+              ? `<div class="erp-form-section">
+                  <div class="erp-form-section__title">3. Alerta Inteligente de Caixa Baixo (Tesouraria)</div>
+                  <div class="erp-account-notice ${isCashBelowThreshold ? 'erp-account-notice--warn' : 'erp-account-notice--ok'}" style="margin-bottom:14px;">
+                    ${isCashBelowThreshold ? ICONS.alert : ICONS.checkCircle}
+                    <div>
+                      <strong>${
+                        isCashBelowThreshold
+                          ? `Alerta Ativo: Caixa Real (${escapeHtml(formatCurrency(cashSummary.currentBalance))}) está abaixo do mínimo configurado (${escapeHtml(formatCurrency(cashAlert.minBalance))})`
+                          : `Caixa Saudável: Saldo atual de ${escapeHtml(formatCurrency(cashSummary.currentBalance))}`
+                      }</strong>
+                      <span>${
+                        cashAlert.enabled
+                          ? `Monitorização ativa · Limite configurado na base de dados: ${escapeHtml(formatCurrency(cashAlert.minBalance))}`
+                          : 'Os pop-ups de aviso automático de caixa baixo estão pausados.'
+                      }</span>
                     </div>
                   </div>
 
-                  <div class="erp-panel__body">
-                    <div class="erp-account-notice ${isCashBelowThreshold ? 'erp-account-notice--warn' : 'erp-account-notice--ok'}" style="margin-bottom:14px;">
-                      ${isCashBelowThreshold ? ICONS.alert : ICONS.checkCircle}
-                      <div>
-                        <strong>${
-                          isCashBelowThreshold
-                            ? `Alerta Ativo: Caixa Real (${escapeHtml(formatCurrency(cashSummary.currentBalance))}) está abaixo do mínimo configurado (${escapeHtml(formatCurrency(cashAlert.minBalance))})`
-                            : `Caixa Saudável: Saldo atual de ${escapeHtml(formatCurrency(cashSummary.currentBalance))}`
-                        }</strong>
-                        <span>${
-                          cashAlert.enabled
-                            ? `Monitorização ativa · Limite configurado: ${escapeHtml(formatCurrency(cashAlert.minBalance))}`
-                            : 'Os pop-ups de aviso automático de caixa baixo estão pausados.'
-                        }</span>
+                  <form id="formCashAlertConfig">
+                    <div class="erp-form-grid">
+                      <div class="erp-field erp-field--full">
+                        <label class="erp-check-inline" style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;">
+                          <input type="checkbox" id="cfgCashAlertEnabled" name="enabled" ${cashAlert.enabled ? 'checked' : ''} style="width:16px;height:16px;">
+                          <span>Ativar pop-up automático quando o Caixa da Empresa ficar abaixo do limite definido</span>
+                        </label>
+                      </div>
+                      <div class="erp-field">
+                        <label for="cfgCashAlertMin">Limite Mínimo de Caixa (€) *</label>
+                        <input type="text" id="cfgCashAlertMin" name="minBalance" inputmode="numeric" data-euro required value="${escapeHtml(formatEuroInputValue(cashAlert.minBalance))}" placeholder="Ex.: € 5 000,00">
+                        <span class="erp-field__hint">Se o saldo real cair abaixo deste valor, o gestor é avisado</span>
+                      </div>
+                      <div class="erp-field">
+                        <label for="cfgCashAlertFreq">Quando exibir o pop-up de alerta</label>
+                        <select id="cfgCashAlertFreq" name="frequency">
+                          <option value="ao_entrar" ${cashAlert.frequency === 'ao_entrar' ? 'selected' : ''}>Ao iniciar sessão e após abates/pagamentos</option>
+                          <option value="sempre" ${cashAlert.frequency === 'sempre' ? 'selected' : ''}>Sempre que abrir Dashboard, Obras ou Caixa</option>
+                          <option value="diario" ${cashAlert.frequency === 'diario' ? 'selected' : ''}>1 vez por dia (exceto se saldo ficar negativo)</option>
+                        </select>
                       </div>
                     </div>
 
-                    <form id="formCashAlertConfig">
-                      <div class="erp-form-grid">
-                        <div class="erp-field erp-field--full">
-                          <label class="erp-check-inline" style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;">
-                            <input type="checkbox" id="cfgCashAlertEnabled" name="enabled" ${cashAlert.enabled ? 'checked' : ''} style="width:16px;height:16px;">
-                            <span>Ativar pop-up automático quando o Caixa da Empresa ficar abaixo do limite</span>
-                          </label>
-                        </div>
-                        <div class="erp-field">
-                          <label for="cfgCashAlertMin">Limite Mínimo de Caixa (€) *</label>
-                          <input type="text" id="cfgCashAlertMin" name="minBalance" inputmode="numeric" data-euro required value="${escapeHtml(formatEuroInputValue(cashAlert.minBalance))}" placeholder="Ex.: € 5 000,00">
-                          <span class="erp-field__hint">Se o saldo real cair abaixo deste valor, o gestor é avisado</span>
-                        </div>
-                        <div class="erp-field">
-                          <label for="cfgCashAlertFreq">Frequência do Pop-up de Alerta</label>
-                          <select id="cfgCashAlertFreq" name="frequency">
-                            <option value="ao_entrar" ${cashAlert.frequency === 'ao_entrar' ? 'selected' : ''}>Ao iniciar sessão e após abates/pagamentos</option>
-                            <option value="sempre" ${cashAlert.frequency === 'sempre' ? 'selected' : ''}>Sempre que abrir Dashboard, Obras ou Caixa</option>
-                            <option value="diario" ${cashAlert.frequency === 'diario' ? 'selected' : ''}>1 vez por dia (exceto se saldo ficar negativo)</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      <div class="erp-account-actions" style="margin-top:14px;">
-                        <span class="erp-cell-sub">Sincronizado em operacional.caixa_config</span>
-                        <button type="submit" class="erp-btn erp-btn--primary" id="btnSaveCashAlertConfig">
-                          ${ICONS.checkCircle}
-                          <span>Guardar Alerta na Base de Dados</span>
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                </section>`
+                    <div class="erp-account-actions">
+                      <span class="erp-cell-sub">Sincronizado diretamente com operacional.caixa_config</span>
+                      <button type="submit" class="erp-btn erp-btn--primary" id="btnSaveCashAlertConfig">
+                        ${ICONS.checkCircle}
+                        <span>Guardar Alerta na Base de Dados</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>`
               : ''
           }
+
+          <!-- 4. Preferências & Auditoria -->
+          <div class="erp-form-section">
+            <div class="erp-form-section__title">${canConfigureCashAlert ? '4' : '3'}. Preferências do Posto de Trabalho &amp; Auditoria da Conta</div>
+            <div class="erp-pref-list">
+              <div class="erp-pref-row">
+                <div>
+                  <div class="erp-pref-row__title">Tema da Interface</div>
+                  <div class="erp-pref-row__desc" id="accThemeStatus">${isDarkTheme ? 'Modo Escuro Executivo ativo' : 'Modo Claro Executivo ativo'}</div>
+                </div>
+                <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" id="btnAccSwitchTheme">
+                  ${isDarkTheme ? 'Mudar para Claro' : 'Mudar para Escuro'}
+                </button>
+              </div>
+
+              <div class="erp-pref-row">
+                <div>
+                  <div class="erp-pref-row__title">Privacidade Financeira (€)</div>
+                  <div class="erp-pref-row__desc" id="accPrivacyStatus">${isPrivacyMasked ? 'Valores monetários ocultados no ecrã' : 'Valores monetários visíveis no ecrã'}</div>
+                </div>
+                <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" id="btnAccSwitchPrivacy">
+                  ${isPrivacyMasked ? 'Mostrar Valores' : 'Ocultar Valores'}
+                </button>
+              </div>
+            </div>
+
+            <div class="erp-account-audit">
+              <div>
+                <div class="erp-account-id-tile__label">Último Acesso</div>
+                <div class="erp-cell-title">${escapeHtml(formatAuditDate(profile.ultimo_login_em || currentUser?.last_sign_in_at))}</div>
+              </div>
+              <div>
+                <div class="erp-account-id-tile__label">Última Alteração de Senha</div>
+                <div class="erp-cell-title">${escapeHtml(formatAuditDate(profile.senha_alterada_em))}</div>
+              </div>
+              <div>
+                <div class="erp-account-id-tile__label">Email de Autenticação</div>
+                <div class="erp-cell-sub" style="word-break:break-all;">${escapeHtml(rawEmail || '—')}</div>
+              </div>
+              <div>
+                <div class="erp-account-id-tile__label">Estado de Segurança</div>
+                <div class="erp-cell-sub">${profile.senha_provisoria ? 'Senha provisória pendente' : 'Palavra-passe definitiva'}</div>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
     `;
 
     this._bindEvents(container, profile);

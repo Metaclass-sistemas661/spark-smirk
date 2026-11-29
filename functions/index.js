@@ -2716,6 +2716,254 @@ exports.api = onRequest(
           return;
         }
 
+        // ── GET /api/erp/search?q=... (Pesquisa Global Conectada à Base de Dados) ─
+        if (req.method === 'GET' && requestPath === '/api/erp/search') {
+          const rawQuery = String(req.query?.q || '').trim();
+          const cleanQuery = rawQuery.replace(/[,()*%]/g, ' ').trim();
+          if (cleanQuery.length < 2) {
+            res.status(200).json({ query: rawQuery, results: [] });
+            return;
+          }
+
+          const pattern = `%${cleanQuery}%`;
+          const canAdminUsers = hasModuleAction(ctx.profile, 'admin_utilizadores', 'ver');
+          const tasks = [];
+          const results = [];
+
+          if (canRhVer || hasModuleAction(ctx.profile, 'rh_funcionarios', 'ordenados') || hasModuleAction(ctx.profile, 'rh_funcionarios', 'pagamentos')) {
+            tasks.push(
+              supabaseAdmin
+                .schema('rh')
+                .from('funcionarios')
+                .select('id, codigo_interno, nome_completo, nif, niss, cargo, departamento, telemovel, email, estado')
+                .or(
+                  `nome_completo.ilike.${pattern},nif.ilike.${pattern},niss.ilike.${pattern},cc.ilike.${pattern},cargo.ilike.${pattern},departamento.ilike.${pattern},telemovel.ilike.${pattern},email.ilike.${pattern},codigo_interno.ilike.${pattern}`
+                )
+                .limit(8)
+                .then(({ data }) => {
+                  (data || []).forEach((f) => {
+                    results.push({
+                      group: 'employees',
+                      groupLabel: 'Colaboradores (RH)',
+                      id: f.codigo_interno || f.id,
+                      targetId: f.codigo_interno || f.id,
+                      title: f.nome_completo,
+                      subtitle: `${f.cargo || 'Colaborador'} · ${f.departamento || 'Geral'}`,
+                      meta: [f.nif ? `NIF ${f.nif}` : '', f.telemovel || '', f.email || ''].filter(Boolean).join(' · '),
+                      badge: String(f.estado || '').toLowerCase() === 'inativo' ? 'Inativo' : 'Ativo',
+                      route: 'rh-funcionarios',
+                    });
+                  });
+                })
+                .catch(() => {})
+            );
+          }
+
+          if (canAdminUsers) {
+            tasks.push(
+              supabaseAdmin
+                .schema('seguranca')
+                .from('perfis_utilizadores')
+                .select('id, nome_completo, username, nif, email, email_recuperacao, nivel_acesso, ativo')
+                .or(
+                  `nome_completo.ilike.${pattern},username.ilike.${pattern},nif.ilike.${pattern},email.ilike.${pattern},email_recuperacao.ilike.${pattern},cargo.ilike.${pattern}`
+                )
+                .limit(6)
+                .then(({ data }) => {
+                  (data || []).forEach((u) => {
+                    results.push({
+                      group: 'users',
+                      groupLabel: 'Utilizadores & Acessos',
+                      id: u.id,
+                      targetId: u.id,
+                      title: u.nome_completo || u.username || u.email,
+                      subtitle: `${u.username ? `@${u.username}` : u.email_recuperacao || u.email} · ${u.nivel_acesso || 'Utilizador'}`,
+                      meta: [u.nif ? `NIF ${u.nif}` : '', u.email_recuperacao || ''].filter(Boolean).join(' · '),
+                      badge: u.ativo !== false ? 'Ativo' : 'Suspenso',
+                      route: u.id === ctx.authUser.id ? 'conta-configuracoes' : 'admin-utilizadores',
+                    });
+                  });
+                })
+                .catch(() => {})
+            );
+          }
+
+          if (canOpVer) {
+            tasks.push(
+              supabaseAdmin
+                .schema('operacional')
+                .from('obras')
+                .select('id, codigo_obra, nome_obra, cliente_nome, cliente_nif, distrito, estado')
+                .or(
+                  `codigo_obra.ilike.${pattern},nome_obra.ilike.${pattern},cliente_nome.ilike.${pattern},cliente_nif.ilike.${pattern},distrito.ilike.${pattern},morada.ilike.${pattern}`
+                )
+                .limit(8)
+                .then(({ data }) => {
+                  (data || []).forEach((o) => {
+                    const st = o.estado || 'em_andamento';
+                    const route = st === 'concluida' ? 'op-concluidas' : st === 'a_iniciar' ? 'op-iniciar' : 'op-andamento';
+                    results.push({
+                      group: 'projects',
+                      groupLabel: 'Obras / Carteiras',
+                      id: o.codigo_obra || o.id,
+                      targetId: o.codigo_obra || o.id,
+                      title: `${o.codigo_obra || ''} — ${o.nome_obra}`,
+                      subtitle: `Cliente: ${o.cliente_nome || '—'} · ${o.distrito || ''}`,
+                      meta: o.cliente_nif ? `NIF Cliente ${o.cliente_nif}` : '',
+                      badge: st === 'concluida' ? 'Concluída' : st === 'a_iniciar' ? 'A Iniciar' : 'Em Andamento',
+                      route,
+                    });
+                  });
+                })
+                .catch(() => {})
+            );
+
+            tasks.push(
+              supabaseAdmin
+                .schema('operacional')
+                .from('faturas_obras')
+                .select('id, codigo_fatura, obra_id, numero_fatura, fornecedor, fornecedor_nif, categoria, valor, data_fatura')
+                .or(
+                  `numero_fatura.ilike.${pattern},fornecedor.ilike.${pattern},fornecedor_nif.ilike.${pattern},categoria.ilike.${pattern},codigo_fatura.ilike.${pattern}`
+                )
+                .order('data_fatura', { ascending: false })
+                .limit(6)
+                .then(async ({ data }) => {
+                  if (!Array.isArray(data) || data.length === 0) return;
+                  const obraIds = [...new Set(data.map((f) => f.obra_id).filter(Boolean))];
+                  let obraMap = new Map();
+                  if (obraIds.length > 0) {
+                    const { data: obs } = await supabaseAdmin
+                      .schema('operacional')
+                      .from('obras')
+                      .select('id, codigo_obra, nome_obra, estado')
+                      .in('id', obraIds);
+                    obraMap = new Map((obs || []).map((o) => [o.id, o]));
+                  }
+                  data.forEach((fo) => {
+                    const ob = obraMap.get(fo.obra_id);
+                    const st = ob?.estado || 'em_andamento';
+                    const route = st === 'concluida' ? 'op-concluidas' : st === 'a_iniciar' ? 'op-iniciar' : 'op-andamento';
+                    results.push({
+                      group: 'invoices',
+                      groupLabel: 'Faturas de Obras',
+                      id: fo.codigo_fatura || fo.id,
+                      targetId: ob?.codigo_obra || fo.obra_id,
+                      projectId: ob?.codigo_obra || fo.obra_id,
+                      title: `Fatura #${fo.numero_fatura || fo.codigo_fatura} — ${fo.fornecedor || 'Fornecedor'}`,
+                      subtitle: ob ? `${ob.codigo_obra} — ${ob.nome_obra}` : fo.categoria || 'Fatura de Obra',
+                      meta: [fo.fornecedor_nif ? `NIF ${fo.fornecedor_nif}` : '', fo.data_fatura ? String(fo.data_fatura).slice(0, 10) : ''].filter(Boolean).join(' · '),
+                      badge: canDashValores || hasModuleAction(ctx.profile, 'op_obras', 'valores') ? `€ ${(Number(fo.valor) || 0).toFixed(2)}` : 'Fatura',
+                      route,
+                    });
+                  });
+                })
+                .catch(() => {})
+            );
+          }
+
+          if (canRecibosVer || canDashValores) {
+            tasks.push(
+              supabaseAdmin
+                .schema('rh')
+                .from('recibos_vencimento')
+                .select('id, codigo_recibo, periodo, total_liquido, estado_pagamento, funcionario_id')
+                .or(`codigo_recibo.ilike.${pattern},periodo.ilike.${pattern},notas.ilike.${pattern}`)
+                .order('criado_em', { ascending: false })
+                .limit(6)
+                .then(async ({ data }) => {
+                  if (!Array.isArray(data) || data.length === 0) return;
+                  const empIds = [...new Set(data.map((r) => r.funcionario_id).filter(Boolean))];
+                  let empMap = new Map();
+                  if (empIds.length > 0) {
+                    const { data: emps } = await supabaseAdmin
+                      .schema('rh')
+                      .from('funcionarios')
+                      .select('id, codigo_interno, nome_completo')
+                      .in('id', empIds);
+                    empMap = new Map((emps || []).map((e) => [e.id, e]));
+                  }
+                  data.forEach((rec) => {
+                    const emp = empMap.get(rec.funcionario_id);
+                    results.push({
+                      group: 'payslips',
+                      groupLabel: 'Recibos de Vencimento',
+                      id: rec.codigo_recibo || rec.id,
+                      targetId: rec.codigo_recibo || rec.id,
+                      employeeId: emp?.codigo_interno || rec.funcionario_id,
+                      month: rec.periodo || '',
+                      title: `Recibo ${rec.periodo || ''} — ${emp?.nome_completo || 'Colaborador'}`,
+                      subtitle: `Código ${rec.codigo_recibo || rec.id}`,
+                      meta: rec.estado_pagamento || '',
+                      badge: `€ ${(Number(rec.total_liquido) || 0).toFixed(2)}`,
+                      route: 'rh-recibos',
+                    });
+                  });
+                })
+                .catch(() => {})
+            );
+          }
+
+          if (canDashValores || canOpVer || canRecibosVer) {
+            tasks.push(
+              supabaseAdmin
+                .schema('operacional')
+                .from('caixa_movimentos')
+                .select('codigo_movimento, tipo, categoria, descricao, valor, data_movimento, periodo, obra_codigo')
+                .or(`descricao.ilike.${pattern},categoria.ilike.${pattern},obra_codigo.ilike.${pattern},observacoes.ilike.${pattern}`)
+                .order('data_movimento', { ascending: false })
+                .limit(6)
+                .then(({ data }) => {
+                  (data || []).forEach((m) => {
+                    results.push({
+                      group: 'cash',
+                      groupLabel: 'Movimentos de Caixa',
+                      id: m.codigo_movimento,
+                      targetId: m.codigo_movimento,
+                      title: m.descricao,
+                      subtitle: `${m.categoria} · ${m.data_movimento ? String(m.data_movimento).slice(0, 10) : ''}`,
+                      meta: m.obra_codigo || '',
+                      badge: `${m.tipo === 'entrada' ? '+' : '-'} € ${(Number(m.valor) || 0).toFixed(2)}`,
+                      route: 'relatorios-avancados',
+                    });
+                  });
+                })
+                .catch(() => {})
+            );
+          }
+
+          if (canRhVer) {
+            tasks.push(
+              supabaseAdmin
+                .schema('rh')
+                .from('candidaturas')
+                .select('codigo_candidatura, nome_completo, email, cargo_pretendido, estado')
+                .or(`nome_completo.ilike.${pattern},email.ilike.${pattern},cargo_pretendido.ilike.${pattern},codigo_candidatura.ilike.${pattern}`)
+                .limit(5)
+                .then(({ data }) => {
+                  (data || []).forEach((c) => {
+                    results.push({
+                      group: 'candidates',
+                      groupLabel: 'Candidaturas',
+                      id: c.codigo_candidatura,
+                      targetId: c.codigo_candidatura,
+                      title: c.nome_completo,
+                      subtitle: `${c.cargo_pretendido || 'Candidato'} · ${c.email || ''}`,
+                      meta: c.codigo_candidatura,
+                      badge: c.estado || 'Nova',
+                      route: 'rh-candidaturas',
+                    });
+                  });
+                })
+                .catch(() => {})
+            );
+          }
+
+          await Promise.all(tasks);
+          res.status(200).json({ query: rawQuery, results });
+          return;
+        }
+
         // ── FUNCIONÁRIOS (POST / PUT / DELETE) ───────────────────────────────
         if (req.method === 'POST' && requestPath === '/api/erp/employees') {
           if (!hasModuleAction(ctx.profile, 'rh_funcionarios', 'criar')) {

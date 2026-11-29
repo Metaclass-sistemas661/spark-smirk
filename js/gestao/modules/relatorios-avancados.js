@@ -332,10 +332,10 @@ export class RelatoriosAvancadosModule {
 
   render(container, ctx) {
     const state = store.getState();
-    const { month, search = '', currentProfile = null } = ctx;
+    const { month, currentProfile = null } = ctx;
     const can = ctx.can || (() => true);
     const canManageCash = can('op_obras', 'pagamentos') || can('rh_recibos', 'emitir');
-    const query = search.trim().toLowerCase();
+    const query = '';
 
     const dataset = this._buildReportDataset(state, month, query);
     const { cashSummary, kpis } = dataset;

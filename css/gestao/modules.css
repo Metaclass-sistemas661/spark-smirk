@@ -1117,9 +1117,9 @@
 }
 
 .erp-pref-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .erp-pref-row {
@@ -1146,11 +1146,11 @@
 
 .erp-account-audit {
   margin-top: 14px;
-  padding-top: 12px;
+  padding-top: 14px;
   border-top: 1px dashed var(--erp-border);
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
   font-size: 12px;
 }
 
@@ -1166,13 +1166,14 @@
 }
 
 @media (width <= 1040px) {
-  .erp-account-grid {
-    grid-template-columns: 1fr;
+  .erp-account-audit {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (width <= 640px) {
   .erp-account-identity-bar,
+  .erp-pref-list,
   .erp-account-audit {
     grid-template-columns: 1fr;
   }

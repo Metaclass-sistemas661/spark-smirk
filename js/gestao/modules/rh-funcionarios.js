@@ -1585,6 +1585,13 @@ export class RhFuncionariosModule {
     this._openEmployeeModal(null);
   }
 
+  openEmployeeById(empId) {
+    const emp = (store.getState().employees || []).find((e) => e.id === empId || e.dbId === empId);
+    if (emp) {
+      this._openEmployeeModal(emp);
+    }
+  }
+
   _openEmployeeModal(existing) {
     const isEdit = Boolean(existing);
     const emp = existing || {
