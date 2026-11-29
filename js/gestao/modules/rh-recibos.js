@@ -779,7 +779,8 @@ export class RhRecibosModule {
       state.employeeAdvances,
       defaultMonth
     );
-    const worked = defaultPayroll.present;
+    const formatWorkedHint = (p) =>
+      `${p.present} dia(s) trabalhado(s) no mês${p.totalAbsences > 0 ? ` · ${p.totalAbsences} falta(s) (${p.justified}FJ/${p.unjustified}FI) c/ desconto (-${formatCurrency(p.absenceDeductionTotal)})` : ''}`;
     const pay = existing || {
       employeeId: targetEmp.id,
       month: defaultMonth,
@@ -835,7 +836,7 @@ export class RhRecibosModule {
             <div class="erp-field">
               <label for="payMeal">Subsídio Alimentação (€)</label>
               <input type="text" inputmode="numeric" data-currency-euro id="payMeal" name="mealAllowanceTotal" value="${escapeHtml(pay.mealAllowanceTotal)}" placeholder="€ 0,00">
-              <span class="erp-field__hint" id="payWorkedHint">${worked} dias trabalhados registados no mês</span>
+              <span class="erp-field__hint" id="payWorkedHint">${escapeHtml(formatWorkedHint(defaultPayroll))}</span>
             </div>
             <div class="erp-field">
               <label for="payBonus">Horas Extra / Prémios (€)</label>
@@ -1017,7 +1018,7 @@ export class RhRecibosModule {
             store.getState().employeeAdvances,
             monthInput.value
           );
-          modal.querySelector('#payWorkedHint').textContent = `${payroll.present} dias trabalhados registados no mês`;
+          modal.querySelector('#payWorkedHint').textContent = formatWorkedHint(payroll);
           if (!isEdit) {
             baseInput.value = formatEuroInputValue(payroll.earnedBase);
             mealInput.value = formatEuroInputValue(payroll.mealEarned);

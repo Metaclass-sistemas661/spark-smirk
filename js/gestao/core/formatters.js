@@ -418,16 +418,35 @@ export function computeEmployeeMonthlyPayroll(
   const hourlyRate = Math.max(0, Number(employee?.hourlyRate) || 0);
   const baseSalaryFixed = Math.max(0, Number(employee?.baseSalary) || 0);
 
-  // Seg–Sex usa a modalidade base; Sábados pagos utilizam o valor específico registado nesse sábado.
+  const safeWorkingDays = Math.max(1, workingDays || 22);
+  const effectiveAbsenceDays = Math.min(safeWorkingDays, totalAbsences);
+
+  // Seg–Sex usa a modalidade base; faltas justificadas (FJ) e injustificadas (FI) descontam proporcionalmente no fixo mensal e não somam na diária/hora.
   let earnedBase = baseSalaryFixed;
+  let absenceDeductionReceipt = 0;
+  let dailyEquivalent = 0;
+
   if (remType === 'diaria') {
+    dailyEquivalent = dailyRate;
     earnedBase = weekdayPresent * dailyRate;
+    absenceDeductionReceipt = totalAbsences * dailyRate;
   } else if (remType === 'hora') {
+    dailyEquivalent = hourlyRate * 8;
     earnedBase = weekdayHours * hourlyRate;
+    absenceDeductionReceipt = totalAbsences * 8 * hourlyRate;
+  } else {
+    dailyEquivalent = baseSalaryFixed / safeWorkingDays;
+    absenceDeductionReceipt =
+      totalAbsences > 0 ? Math.min(baseSalaryFixed, effectiveAbsenceDays * dailyEquivalent) : 0;
+    earnedBase = Math.max(0, baseSalaryFixed - absenceDeductionReceipt);
   }
+  absenceDeductionReceipt = Number(absenceDeductionReceipt.toFixed(2));
+  earnedBase = Number(earnedBase.toFixed(2));
 
   const mealPerDay = Math.max(0, Number(employee?.mealAllowance) || 0);
   const mealEarned = remType === 'diaria' || remType === 'hora' ? weekdayPresent * mealPerDay : 0;
+  const absenceDeductionMeal =
+    remType === 'diaria' || remType === 'hora' ? Number((totalAbsences * mealPerDay).toFixed(2)) : 0;
 
   const {
     twelfthsMode,
@@ -446,8 +465,21 @@ export function computeEmployeeMonthlyPayroll(
     : 'mensal';
   const offPayrollType = remType === 'mensal' ? 'mensal' : rawOffType;
   const offPayrollAmount = Math.max(0, Number(employee?.offPayrollAmount) || 0);
-  const baseOffPayrollEarned =
-    offPayrollType === 'diaria' ? weekdayPresent * offPayrollAmount : offPayrollAmount;
+  let absenceDeductionOff = 0;
+  let baseOffPayrollEarned = 0;
+  if (offPayrollType === 'diaria') {
+    baseOffPayrollEarned = weekdayPresent * offPayrollAmount;
+    absenceDeductionOff = totalAbsences * offPayrollAmount;
+  } else {
+    const offDailyEq = offPayrollAmount / safeWorkingDays;
+    absenceDeductionOff =
+      totalAbsences > 0 ? Math.min(offPayrollAmount, effectiveAbsenceDays * offDailyEq) : 0;
+    baseOffPayrollEarned = Math.max(0, offPayrollAmount - absenceDeductionOff);
+  }
+  absenceDeductionOff = Number(absenceDeductionOff.toFixed(2));
+  const absenceDeductionTotal = Number(
+    (absenceDeductionReceipt + absenceDeductionOff + absenceDeductionMeal).toFixed(2)
+  );
   const satReceiptRounded = Number(saturdayReceiptTotal.toFixed(2));
   const satOffRounded = Number(saturdayOffTotal.toFixed(2));
   const saturdayTotal = Number((satReceiptRounded + satOffRounded).toFixed(2));
@@ -491,6 +523,11 @@ export function computeEmployeeMonthlyPayroll(
     dailyRate,
     hourlyRate,
     baseSalaryFixed,
+    dailyEquivalent: Number(dailyEquivalent.toFixed(2)),
+    absenceDeductionReceipt,
+    absenceDeductionOff,
+    absenceDeductionMeal,
+    absenceDeductionTotal,
     earnedBase: Number(earnedBase.toFixed(2)),
     mealEarned: Number(mealEarned.toFixed(2)),
     twelfthsMode,

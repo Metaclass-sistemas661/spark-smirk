@@ -10,6 +10,7 @@ import {
   getEmployeeMedicalExamFile,
 } from '../core/store.js';
 import {
+  computeEmployeeMonthlyPayroll,
   escapeHtml,
   formatCurrency,
   formatDatePT,
@@ -126,70 +127,10 @@ const REMUNERATION_LABELS = {
 };
 
 function computeMonthlyAttendance(employee, attendanceMap = {}, yearMonth) {
-  const empAtt = attendanceMap[employee?.id] || {};
-  const daysCount = getDaysInMonth(yearMonth);
-  let workingDays = 0;
-  let present = 0;
-  let weekdayPresent = 0;
-  let saturdayCount = 0;
-  let saturdayBonusTotal = 0;
-  let saturdayReceiptTotal = 0;
-  let saturdayOffTotal = 0;
-  let totalHours = 0;
-  let justified = 0;
-  let unjustified = 0;
-  let vacation = 0;
-
-  for (let d = 1; d <= daysCount; d += 1) {
-    const wd = getWeekdayShortPT(yearMonth, d);
-    if (wd !== 0 && wd !== 6) workingDays += 1;
-    const dateISO = `${yearMonth}-${String(d).padStart(2, '0')}`;
-    const rec = empAtt[dateISO];
-    if (!rec) continue;
-    if (rec.status === 'P') {
-      present += 1;
-      totalHours += Number(rec.hours) > 0 ? Number(rec.hours) : 8;
-      if (wd === 6) {
-        saturdayCount += 1;
-        const satVal = Math.max(0, Number(rec.saturdayBonus) || 0);
-        saturdayBonusTotal += satVal;
-        if (rec.saturdayTaxMode === 'recibo_ss') {
-          saturdayReceiptTotal += satVal;
-        } else {
-          saturdayOffTotal += satVal;
-        }
-      } else {
-        weekdayPresent += 1;
-      }
-    } else if (rec.status === 'FJ') {
-      justified += 1;
-    } else if (rec.status === 'FI') {
-      unjustified += 1;
-    } else if (rec.status === 'FE') {
-      vacation += 1;
-    }
-  }
-
-  const totalAbsences = justified + unjustified;
-  const accounted = present + totalAbsences;
-  const attendanceRate = accounted > 0 ? Math.round((present / accounted) * 100) : 100;
+  const s = computeEmployeeMonthlyPayroll(employee, attendanceMap, [], yearMonth);
   return {
-    workingDays,
-    present,
-    weekdayPresent,
-    saturdayCount,
-    saturdayBonusTotal: Number(saturdayBonusTotal.toFixed(2)),
-    saturdayReceiptTotal: Number(saturdayReceiptTotal.toFixed(2)),
-    saturdayOffTotal: Number(saturdayOffTotal.toFixed(2)),
-    totalHours,
-    justified,
-    unjustified,
-    vacation,
-    totalAbsences,
-    attendanceRate,
-    remunerationType: ['diaria', 'hora', 'mensal'].includes(employee?.remunerationType)
-      ? employee.remunerationType
-      : 'mensal',
+    ...s,
+    saturdayBonusTotal: s.saturdayTotal,
   };
 }
 
@@ -678,7 +619,7 @@ export class RhFuncionariosModule {
             showToast(`Presença registada (${emp.name}).`, 'success');
           } else if (code === 'FJ' || code === 'FI') {
             showToast(
-              `${code === 'FJ' ? 'Falta Justificada' : 'Falta Injustificada'} registada (${emp.name}).`,
+              `${code === 'FJ' ? 'Falta Justificada' : 'Falta Injustificada'} registada (${emp.name}) — desconto aplicado na folha.`,
               'warning'
             );
           } else if (code === 'FE') {
@@ -994,7 +935,7 @@ export class RhFuncionariosModule {
           </div>
         </div>
         ${satEditorHtml}
-        <p class="erp-cell-sub" style="margin-bottom:10px;">Clique num dia para alternar: Presente (P) → Falta Justificada (FJ) → Falta Injustificada (FI) → Férias (FE) → Sem registo. Aos sábados, ao marcar (P), define valor e regime (Por Fora / SS).</p>
+        <p class="erp-cell-sub" style="margin-bottom:10px;">Clique num dia para alternar: Presente (P) → Falta Justificada (FJ) → Falta Injustificada (FI) → Férias (FE) → Sem registo. Faltas (FJ e FI) descontam no vencimento (Fixo Mensal e Diária/Hora); Férias (FE) não descontam. Aos sábados, ao marcar (P), define valor e regime (Por Fora / SS).</p>
         <div class="erp-cal-grid">
           <div class="erp-cal-head">Seg</div>
           <div class="erp-cal-head">Ter</div>

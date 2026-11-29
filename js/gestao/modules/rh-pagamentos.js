@@ -47,6 +47,11 @@ function hasSalaryConfigured(emp) {
   );
 }
 
+function formatAbsenceTag(s) {
+  if (!s || s.totalAbsences <= 0) return '';
+  return `${s.totalAbsences}F (${s.justified}FJ/${s.unjustified}FI)`;
+}
+
 export class RhPagamentosModule {
   constructor(options = {}) {
     this.viewMode = 'payroll'; // 'payroll' | 'config' | 'advances'
@@ -449,6 +454,7 @@ export class RhPagamentosModule {
                           <div class="erp-cell-sub">
                             ${escapeHtml(emp.role)} ·
                             <span class="erp-att-pill erp-att-pill--P" style="font-size:11px;padding:1px 6px;">${s.weekdayPresent}d</span>
+                            ${s.totalAbsences > 0 ? `<span class="erp-badge erp-badge--danger" style="padding:1px 6px;font-size:11px;" title="Desconto aplicado por faltas FJ e FI">${escapeHtml(formatAbsenceTag(s))}</span>` : ''}
                             ${s.saturdayCount > 0 ? `<span class="erp-badge erp-badge--warning" style="padding:1px 6px;font-size:10.5px;">${s.saturdayCount} Sáb. (+${escapeHtml(formatCurrency(s.saturdayTotal))})</span>` : ''}
                             ${s.remunerationType === 'mensal' ? '<span style="font-size:11px;color:var(--erp-text-muted);">Fixo</span>' : ''}
                           </div>
@@ -467,13 +473,13 @@ export class RhPagamentosModule {
                            </td>
                            <td>
                              <div class="erp-cell-title">${escapeHtml(formatCurrency(s.receiptNetPay))}</div>
-                             <div class="erp-cell-sub">Bruto ${escapeHtml(formatCurrency(s.grossPay))} · SS -${escapeHtml(formatCurrency(s.ssDeduction))}${s.saturdayReceiptTotal > 0 ? ` · Sáb. +${escapeHtml(formatCurrency(s.saturdayReceiptTotal))}` : ''}</div>
+                             <div class="erp-cell-sub">Bruto ${escapeHtml(formatCurrency(s.grossPay))}${s.absenceDeductionReceipt > 0 ? ` · <span style="color:var(--erp-danger);">Faltas -${escapeHtml(formatCurrency(s.absenceDeductionReceipt))}</span>` : ''} · SS -${escapeHtml(formatCurrency(s.ssDeduction))}${s.saturdayReceiptTotal > 0 ? ` · Sáb. +${escapeHtml(formatCurrency(s.saturdayReceiptTotal))}` : ''}</div>
                            </td>
                            <td>
                              <div class="erp-cell-title" style="color:${s.offPayrollEarned > 0 ? 'var(--erp-accent-dark)' : 'var(--erp-text-muted)'};">
                                ${s.offPayrollEarned > 0 ? `+ ${escapeHtml(formatCurrency(s.offPayrollEarned))}` : '€ 0,00'}
                              </div>
-                             <div class="erp-cell-sub">${s.saturdayOffTotal > 0 ? `Inclui Sáb. ${formatCurrency(s.saturdayOffTotal)}` : s.offPayrollAmount > 0 ? (s.offPayrollType === 'diaria' ? `${formatCurrency(s.offPayrollAmount)}/dia` : 'Fixo mensal') : 'Sem complemento'}</div>
+                             <div class="erp-cell-sub">${s.saturdayOffTotal > 0 ? `Inclui Sáb. ${formatCurrency(s.saturdayOffTotal)}` : s.offPayrollAmount > 0 ? `${s.offPayrollType === 'diaria' ? `${formatCurrency(s.offPayrollAmount)}/dia` : 'Fixo mensal'}${s.offPayrollType === 'mensal' && s.absenceDeductionOff > 0 ? ` (Faltas -${formatCurrency(s.absenceDeductionOff)})` : ''}` : 'Sem complemento'}</div>
                            </td>`
                         : ''
                     }
@@ -926,7 +932,7 @@ export class RhPagamentosModule {
                   </td>
                   <td>
                     <div class="erp-cell-title">${escapeHtml(formatCurrency(stats.earnedBase))}</div>
-                    <div class="erp-cell-sub">${stats.weekdayPresent}d úteis${stats.saturdayCount > 0 ? ` · ${stats.saturdayCount} sáb. (+${escapeHtml(formatCurrency(stats.saturdayTotal))})` : ''} · SS -${escapeHtml(formatCurrency(stats.ssDeduction))}</div>
+                    <div class="erp-cell-sub">${stats.weekdayPresent}d úteis${stats.totalAbsences > 0 ? ` · <span style="color:var(--erp-danger);">${escapeHtml(formatAbsenceTag(stats))}: -${escapeHtml(formatCurrency(stats.absenceDeductionTotal))}</span>` : ''}${stats.saturdayCount > 0 ? ` · ${stats.saturdayCount} sáb. (+${escapeHtml(formatCurrency(stats.saturdayTotal))})` : ''} · SS -${escapeHtml(formatCurrency(stats.ssDeduction))}</div>
                   </td>
                   <td style="color:${stats.twelfthsTotal > 0 ? 'var(--erp-info)' : 'var(--erp-text-muted)'};font-weight:600;">${stats.twelfthsTotal > 0 ? `+${escapeHtml(formatCurrency(stats.twelfthsTotal))}` : '—'}</td>
                   <td style="color:${stats.offPayrollEarned > 0 ? 'var(--erp-accent-dark)' : 'var(--erp-text-muted)'};font-weight:600;">${stats.offPayrollEarned > 0 ? `+${escapeHtml(formatCurrency(stats.offPayrollEarned))}` : '—'}</td>
@@ -1001,7 +1007,7 @@ export class RhPagamentosModule {
               netSalary: stats.netToPay,
               paymentDate: todayISO(),
               status: 'pago',
-              notes: `Fecho automático (${REMUNERATION_LABELS[stats.remunerationType]} · ${getTwelfthsOptionMeta(stats.twelfthsMode).shortLabel}${stats.saturdayCount > 0 ? ` · ${stats.saturdayCount} Sáb.: ${formatCurrency(stats.saturdayTotal)}` : ''} · SS ${stats.ssPercentage}%)`,
+              notes: `Fecho automático (${REMUNERATION_LABELS[stats.remunerationType]} · ${getTwelfthsOptionMeta(stats.twelfthsMode).shortLabel}${stats.totalAbsences > 0 ? ` · ${formatAbsenceTag(stats)}: -${formatCurrency(stats.absenceDeductionTotal)}` : ''}${stats.saturdayCount > 0 ? ` · ${stats.saturdayCount} Sáb.: ${formatCurrency(stats.saturdayTotal)}` : ''} · SS ${stats.ssPercentage}%)`,
             });
             if (res !== null) okCount += 1;
           }
@@ -1230,10 +1236,13 @@ export class RhPagamentosModule {
       'IBAN',
       'Modalidade',
       'Dias Seg-Sex (P)',
+      'Faltas Justificadas (FJ)',
+      'Faltas Injustificadas (FI)',
       'Sábados Trabalhados',
       ...(canSeeSalary
         ? [
-            'Base Recibo (€)',
+            'Base Apurada Recibo (€)',
+            'Desconto / Impacto Faltas (€)',
             'Sábados em Recibo (€)',
             'Sábados Por Fora (€)',
             'Regime Duodécimos',
@@ -1256,10 +1265,13 @@ export class RhPagamentosModule {
         canSeeSalary ? emp.iban || '' : '',
         REMUNERATION_LABELS[s.remunerationType] || 'Fixo Mensal',
         s.weekdayPresent,
+        s.justified,
+        s.unjustified,
         s.saturdayCount,
         ...(canSeeSalary
           ? [
               s.earnedBase.toFixed(2),
+              s.absenceDeductionTotal.toFixed(2),
               s.saturdayReceiptTotal.toFixed(2),
               s.saturdayOffTotal.toFixed(2),
               getTwelfthsOptionMeta(s.twelfthsMode).shortLabel,
@@ -1303,14 +1315,14 @@ export class RhPagamentosModule {
                 <input type="radio" name="remunerationType" value="mensal" ${remType === 'mensal' ? 'checked' : ''}>
                 <div>
                   <div class="erp-cell-title">Valor Fixo por Mês</div>
-                  <div class="erp-cell-sub">Salário mensal fixo (presenças não alteram o valor).</div>
+                  <div class="erp-cell-sub">Salário mensal fixo (faltas FJ e FI descontam proporcionalmente).</div>
                 </div>
               </label>
               <label class="erp-regime-option ${remType === 'diaria' ? 'is-selected' : ''}">
                 <input type="radio" name="remunerationType" value="diaria" ${remType === 'diaria' ? 'checked' : ''}>
                 <div>
                   <div class="erp-cell-title">Por Dia (Diária)</div>
-                  <div class="erp-cell-sub">Cada presença (P) soma a diária. Faltas não somam.</div>
+                  <div class="erp-cell-sub">Cada presença (P) soma a diária. Faltas (FJ e FI) descontam / não somam.</div>
                 </div>
               </label>
               <label class="erp-regime-option ${remType === 'hora' ? 'is-selected' : ''}">
@@ -1766,10 +1778,12 @@ export class RhPagamentosModule {
     const canEmitPayslip = !this._can || this._can('rh_recibos', 'emitir');
     const remDesc =
       baseStats.remunerationType === 'diaria'
-        ? `${baseStats.present} dia(s) com presença × ${formatCurrency(baseStats.dailyRate)}/dia`
+        ? `${baseStats.weekdayPresent} dia(s) com presença × ${formatCurrency(baseStats.dailyRate)}/dia${baseStats.totalAbsences > 0 ? ` · ${baseStats.totalAbsences} falta(s) (-${formatCurrency(baseStats.absenceDeductionReceipt)} s/ rem.)` : ''}`
         : baseStats.remunerationType === 'hora'
-          ? `${baseStats.totalHours}h em ${baseStats.present} dia(s) × ${formatCurrency(baseStats.hourlyRate)}/h`
-          : `Vencimento Fixo Mensal (presenças não alteram este valor)`;
+          ? `${baseStats.totalHours}h em ${baseStats.present} dia(s) × ${formatCurrency(baseStats.hourlyRate)}/h${baseStats.totalAbsences > 0 ? ` · ${baseStats.totalAbsences} falta(s) (-${formatCurrency(baseStats.absenceDeductionReceipt)} s/ rem.)` : ''}`
+          : baseStats.absenceDeductionReceipt > 0
+            ? `Fixo Mensal ${formatCurrency(baseStats.baseSalaryFixed)} − ${formatCurrency(baseStats.absenceDeductionReceipt)} (${baseStats.totalAbsences} falta(s): ${baseStats.justified}FJ/${baseStats.unjustified}FI)`
+            : 'Vencimento Fixo Mensal (sem faltas registadas)';
 
     let activeTwelfthsMode = normalizeTwelfthsMode(emp.twelfths);
     let customVacVal = Number(emp.twelfthsVacationManual) || 0;
@@ -1814,8 +1828,10 @@ export class RhPagamentosModule {
       }
       if (baseStats.offPayrollAmount > 0) {
         return baseStats.offPayrollType === 'diaria'
-          ? `${baseStats.present} dia(s) × ${formatCurrency(baseStats.offPayrollAmount)} — pré-calculado; pode ajustar este mês.`
-          : 'Valor fixo mensal da regra permanente — pode ajustar este mês.';
+          ? `${baseStats.weekdayPresent} dia(s) × ${formatCurrency(baseStats.offPayrollAmount)}${baseStats.totalAbsences > 0 ? ` (${baseStats.totalAbsences} falta(s) não somadas)` : ''} — pode ajustar este mês.`
+          : baseStats.absenceDeductionOff > 0
+            ? `Fixo mensal ${formatCurrency(baseStats.offPayrollAmount)} com desconto de -${formatCurrency(baseStats.absenceDeductionOff)} por faltas.`
+            : 'Valor fixo mensal da regra permanente — pode ajustar este mês.';
       }
       return 'Opcional: adicione um extra/prémio por fora da SS apenas para este mês.';
     };
@@ -1872,8 +1888,24 @@ export class RhPagamentosModule {
             <tbody>
               <tr>
                 <td><strong>Base em Recibo (${escapeHtml(REMUNERATION_LABELS[s0.remunerationType] || 'Fixo Mensal')})</strong></td>
-                <td style="text-align:right;font-weight:700;">+ ${escapeHtml(formatCurrency(s0.earnedBase))}</td>
+                <td style="text-align:right;font-weight:700;">+ ${escapeHtml(formatCurrency(s0.remunerationType === 'mensal' ? s0.baseSalaryFixed : s0.earnedBase))}</td>
               </tr>
+              ${
+                s0.absenceDeductionReceipt > 0
+                  ? `<tr>
+                       <td><strong>${s0.remunerationType === 'mensal' ? `Desconto por Faltas (${escapeHtml(formatAbsenceTag(s0))})` : `Faltas Registadas (${escapeHtml(formatAbsenceTag(s0))} — não somadas)`}</strong></td>
+                       <td style="text-align:right;font-weight:700;color:var(--erp-danger);">- ${escapeHtml(formatCurrency(s0.absenceDeductionReceipt))}</td>
+                     </tr>`
+                  : ''
+              }
+              ${
+                s0.remunerationType === 'mensal' && s0.absenceDeductionReceipt > 0
+                  ? `<tr style="background:var(--erp-surface-alt);">
+                       <td><strong>Base Apurada Após Faltas</strong></td>
+                       <td style="text-align:right;font-weight:700;">+ ${escapeHtml(formatCurrency(s0.earnedBase))}</td>
+                     </tr>`
+                  : ''
+              }
               ${
                 s0.saturdayCount > 0
                   ? `<tr>
@@ -2021,7 +2053,7 @@ export class RhPagamentosModule {
             netSalary: finalSummary.netToPay,
             paymentDate: todayISO(),
             status: 'pago',
-            notes: `Fecho mensal (${REMUNERATION_LABELS[finalSummary.remunerationType]} · ${getTwelfthsOptionMeta(finalSummary.twelfthsMode).shortLabel}${finalSummary.saturdayCount > 0 ? ` · ${finalSummary.saturdayCount} Sáb.: ${formatCurrency(finalSummary.saturdayTotal)}` : ''}${finalSummary.twelfthsTotal > 0 ? `: ${formatCurrency(finalSummary.twelfthsTotal)}` : ''} · SS ${finalSummary.ssPercentage}%${finalSummary.offPayrollEarned > 0 ? ` · Por fora SS: ${formatCurrency(finalSummary.offPayrollEarned)}` : ''}${finalSummary.advancesTotal > 0 ? ` · Adiantamentos: ${formatCurrency(finalSummary.advancesTotal)}` : ''})`,
+            notes: `Fecho mensal (${REMUNERATION_LABELS[finalSummary.remunerationType]} · ${getTwelfthsOptionMeta(finalSummary.twelfthsMode).shortLabel}${finalSummary.totalAbsences > 0 ? ` · ${formatAbsenceTag(finalSummary)}: -${formatCurrency(finalSummary.absenceDeductionTotal)}` : ''}${finalSummary.saturdayCount > 0 ? ` · ${finalSummary.saturdayCount} Sáb.: ${formatCurrency(finalSummary.saturdayTotal)}` : ''}${finalSummary.twelfthsTotal > 0 ? `: ${formatCurrency(finalSummary.twelfthsTotal)}` : ''} · SS ${finalSummary.ssPercentage}%${finalSummary.offPayrollEarned > 0 ? ` · Por fora SS: ${formatCurrency(finalSummary.offPayrollEarned)}` : ''}${finalSummary.advancesTotal > 0 ? ` · Adiantamentos: ${formatCurrency(finalSummary.advancesTotal)}` : ''})`,
           });
           showToast(
             `Mês fechado para ${emp.name}! Valor pago (${formatCurrency(finalSummary.netToPay)}) abatido do Caixa da Empresa.`,

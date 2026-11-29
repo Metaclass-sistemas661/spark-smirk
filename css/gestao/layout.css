@@ -447,11 +447,62 @@ textarea:focus-visible,
   color: #fbbf24;
 }
 
-/* ── Topbar ── */
-.erp-topbar {
+/* ── Sticky Top Stack (Comunicado Oficial + Topbar) ── */
+.erp-top-sticky {
   position: sticky;
   top: 0;
   z-index: 30;
+}
+
+.erp-notice-banner {
+  background: linear-gradient(90deg, #0c1829 0%, #152946 58%, #1e3556 100%);
+  border-bottom: 2px solid var(--erp-primary);
+  padding: 9px 28px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #f8fafc;
+  box-shadow: 0 3px 12px rgba(12, 24, 41, 0.22);
+}
+
+.erp-notice-banner__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--erp-primary);
+  color: #fff;
+  font-family: var(--erp-font-heading);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(232, 101, 10, 0.35);
+}
+
+.erp-notice-banner__badge svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.erp-notice-banner__text {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #e2e8f0;
+  margin: 0;
+}
+
+.erp-notice-banner__text strong {
+  color: #fdba74;
+  font-weight: 700;
+}
+
+/* ── Topbar ── */
+.erp-topbar {
+  position: relative;
   height: var(--erp-topbar-h);
   background: var(--erp-topbar-bg);
   backdrop-filter: blur(12px);
@@ -929,6 +980,12 @@ textarea:focus-visible,
 
   .erp-topbar {
     padding: 0 16px;
+  }
+
+  .erp-notice-banner {
+    padding: 8px 16px;
+    flex-wrap: wrap;
+    gap: 8px 12px;
   }
 
   .erp-content {

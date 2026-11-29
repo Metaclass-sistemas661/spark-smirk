@@ -202,6 +202,10 @@ export class RelatoriosAvancadosModule {
           remunerationType: computed.remunerationType,
           remunerationLabel: REM_LABELS[computed.remunerationType] || 'Fixo Mensal',
           weekdayPresent: computed.weekdayPresent,
+          justified: computed.justified,
+          unjustified: computed.unjustified,
+          totalAbsences: computed.totalAbsences,
+          absenceDeductionTotal: computed.absenceDeductionTotal,
           saturdayCount: computed.saturdayCount,
           saturdayReceiptTotal: computed.saturdayReceiptTotal,
           saturdayOffTotal: computed.saturdayOffTotal,
@@ -923,7 +927,10 @@ export class RelatoriosAvancadosModule {
                           </div>
                         </div>
                       </td>
-                      <td><strong>${r.weekdayPresent} d</strong></td>
+                      <td>
+                        <strong>${r.weekdayPresent} d</strong>
+                        ${r.totalAbsences > 0 ? `<div class="erp-cell-sub" style="color:var(--erp-danger);">${r.totalAbsences}F (${r.justified}FJ/${r.unjustified}FI) · -${escapeHtml(formatCurrency(r.absenceDeductionTotal))}</div>` : ''}
+                      </td>
                       <td>
                         ${
                           r.saturdayCount > 0
