@@ -9,7 +9,15 @@ import {
   formatDatePT,
   getInitials,
 } from '../core/formatters.js';
-import { ICONS, openModal, closeModal, confirmAction, showToast } from '../core/ui.js';
+import {
+  ICONS,
+  openModal,
+  closeModal,
+  confirmAction,
+  showToast,
+  previewStoredDocument,
+  downloadStoredDocument,
+} from '../core/ui.js';
 
 const CANDIDATE_STATUS_META = {
   Nova: { cls: 'erp-badge--primary', label: 'Nova' },
@@ -217,7 +225,7 @@ export class RhCandidaturasModule {
                               </button>
                               ${
                                 canDelete
-                                  ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Excluir Candidatura" data-del-cand="${escapeHtml(c.id)}">${ICONS.trash}</button>`
+                                  ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Eliminar Candidatura" data-del-cand="${escapeHtml(c.id)}">${ICONS.trash}</button>`
                                   : ''
                               }
                             </div>
@@ -335,54 +343,21 @@ export class RhCandidaturasModule {
   }
 
   async _previewCandidateCv(code) {
-    const record = await getCandidateCvFile(code);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const lowerName = String(record.name || '').toLowerCase();
-    const isPdf = (record.type || '').includes('pdf') || lowerName.endsWith('.pdf');
-    const isImage = (record.type || '').startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(lowerName);
-
-    if (!isPdf && !isImage) {
-      // Para Word (.doc/.docx), descarrega diretamente com aviso
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = record.name || 'curriculo.docx';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-      showToast('Currículo em Word descarregado para visualização local.');
-      return;
-    }
-
-    openModal({
-      title: `Currículo — ${record.name}`,
-      subtitle: `${Math.max(1, Math.round((record.size || 0) / 1024))} KB`,
-      size: 'wide',
-      bodyHtml: isPdf
-        ? `<iframe class="erp-attachment-preview" src="${url}" title="Pré-visualização do currículo"></iframe>`
-        : `<img class="erp-attachment-img" src="${url}" alt="Currículo do candidato">`,
-      footerHtml: `
-        <button type="button" class="erp-btn erp-btn--outline" data-modal-close>Fechar</button>
-        <a href="${url}" download="${escapeHtml(record.name)}" class="erp-btn erp-btn--primary">${ICONS.download}<span>Descarregar</span></a>
-      `,
+    await previewStoredDocument({
+      fetchFile: getCandidateCvFile,
+      id: code,
+      titlePrefix: 'Currículo',
+      fallbackError: 'Não foi possível carregar o currículo selecionado.',
     });
   }
 
   async _downloadCandidateCv(code) {
-    const record = await getCandidateCvFile(code);
-    if (!record) return;
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = record.name || `${code}-cv.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    await downloadStoredDocument({
+      fetchFile: getCandidateCvFile,
+      id: code,
+      fallbackName: `${code}-cv.pdf`,
+      fallbackError: 'Não foi possível descarregar o currículo selecionado.',
+    });
   }
 
   _openCandidateModal(cand, { canEdit }) {

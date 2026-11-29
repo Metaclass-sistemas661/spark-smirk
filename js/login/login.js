@@ -7,6 +7,7 @@ import {
   verifyAuthenticatedUser,
   loadSupabaseConfig,
   isRecoverySessionToken,
+  translateAuthError,
   validateStrongPassword,
 } from '../shared/supabase-client.js';
 import { getFirebaseApp } from '../shared/firebase-client.js';
@@ -83,26 +84,6 @@ function closeResetPasswordModal() {
   if (verifyingBox) verifyingBox.hidden = true;
   if (resetForm) resetForm.hidden = false;
   clearAlert('resetModalAlert');
-}
-
-function translateAuthError(error) {
-  const msg = (error?.message || '').toLowerCase();
-  if (msg.includes('invalid login credentials')) {
-    return 'Email ou palavra-passe inválidos. Verifique as suas credenciais e tente novamente.';
-  }
-  if (msg.includes('email not confirmed')) {
-    return 'O email ainda não foi confirmado. Verifique a sua caixa de entrada.';
-  }
-  if (msg.includes('too many requests') || msg.includes('rate limit')) {
-    return 'Demasiadas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.';
-  }
-  if (msg.includes('expired') || msg.includes('invalid') || msg.includes('otp')) {
-    return 'A ligação de recuperação expirou ou já foi utilizada. Solicite um novo email de recuperação.';
-  }
-  if (msg.includes('same password') || msg.includes('different from the old password')) {
-    return 'A nova palavra-passe deve ser diferente da palavra-passe atual.';
-  }
-  return error?.message || 'Não foi possível concluir o pedido. Tente novamente.';
 }
 
 function startCooldown(submitBtn) {
@@ -399,21 +380,23 @@ async function loginWithIdentifierAndPassword(identifier, password) {
   return { ok: response.ok, status: response.status, payload };
 }
 
-async function notifyBackendRecoveryCompleted(accessToken) {
-  if (!accessToken) return;
-  try {
-    await window.fetch('/api/auth/complete-password-recovery', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: '{}',
-      cache: 'no-store',
-    });
-  } catch {
-    // Password was already updated safely; backend audit sync is best-effort here
+async function notifyBackendRecoveryCompleted(accessToken, newPassword) {
+  if (!accessToken) {
+    throw new Error('Sessão de recuperação inválida ou expirada.');
+  }
+  const response = await window.fetch('/api/auth/complete-password-recovery', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ newPassword }),
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    const errPayload = await response.json().catch(() => ({}));
+    throw new Error(errPayload?.message || 'Não foi possível validar a nova palavra-passe no servidor.');
   }
 }
 
@@ -622,7 +605,7 @@ async function initLoginPage() {
           return;
         }
 
-        await notifyBackendRecoveryCompleted(activeToken);
+        await notifyBackendRecoveryCompleted(activeToken, newPassword);
         await supabase.auth.signOut().catch(() => {});
 
         if (resetNewPwInput) resetNewPwInput.value = '';
@@ -643,10 +626,10 @@ async function initLoginPage() {
           'Palavra-passe redefinida com sucesso! Inicie sessão com a sua nova palavra-passe.'
         );
         passwordInput?.focus();
-      } catch {
+      } catch (err) {
         showAlert(
           'error',
-          'Não foi possível guardar a nova palavra-passe. Solicite uma nova ligação de recuperação.',
+          err?.message || 'Não foi possível guardar a nova palavra-passe. Solicite uma nova ligação de recuperação.',
           'resetModalAlert'
         );
       } finally {

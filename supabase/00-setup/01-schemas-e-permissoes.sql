@@ -28,13 +28,20 @@ grant usage on schema seguranca to authenticated, service_role;
 grant usage on schema rh to authenticated, service_role;
 grant usage on schema operacional to authenticated, service_role;
 
--- Privilégios padrão para futuras tabelas/sequências criadas nestes schemas
+-- Privilégios padrão para futuras tabelas/sequências criadas nestes schemas (apenas service_role)
 alter default privileges in schema seguranca
-  grant select, insert, update, delete on tables to authenticated, service_role;
+  revoke select, insert, update, delete on tables from authenticated;
 alter default privileges in schema rh
-  grant select, insert, update, delete on tables to authenticated, service_role;
+  revoke select, insert, update, delete on tables from authenticated;
 alter default privileges in schema operacional
-  grant select, insert, update, delete on tables to authenticated, service_role;
+  revoke select, insert, update, delete on tables from authenticated;
+
+alter default privileges in schema seguranca
+  grant select, insert, update, delete on tables to service_role;
+alter default privileges in schema rh
+  grant select, insert, update, delete on tables to service_role;
+alter default privileges in schema operacional
+  grant select, insert, update, delete on tables to service_role;
 
 -- ----------------------------------------------------------------------------
 -- 3. FUNÇÃO AUXILIAR GLOBAL PARA ATUALIZAÇÃO AUTOMÁTICA DE updated_at
@@ -42,6 +49,7 @@ alter default privileges in schema operacional
 create or replace function seguranca.atualizar_timestamp()
 returns trigger
 language plpgsql
+set search_path = seguranca, public
 as $$
 begin
   new.atualizado_em = now();

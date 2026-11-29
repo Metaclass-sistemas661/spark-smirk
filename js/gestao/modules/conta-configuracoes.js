@@ -19,6 +19,7 @@ import { hasPermission, ROLE_LABELS } from '../../shared/permissions.js';
 import {
   authenticatedApiFetch,
   getSupabaseClient,
+  translateAuthError,
   validateStrongPassword,
 } from '../../shared/supabase-client.js';
 
@@ -35,14 +36,17 @@ export class ContaConfiguracoesModule {
   constructor({ onProfileUpdated, onCashAlertUpdated } = {}) {
     this.onProfileUpdated = onProfileUpdated;
     this.onCashAlertUpdated = onCashAlertUpdated;
+    this.lastUser = null;
     this.savingProfile = false;
     this.savingPassword = false;
     this.savingCashAlert = false;
   }
 
   render(container, { currentProfile = null, currentUser = null } = {}) {
+    if (currentUser) this.lastUser = currentUser;
+    const activeUser = currentUser || this.lastUser;
     const profile = currentProfile || {};
-    const rawEmail = String(profile.email || currentUser?.email || '');
+    const rawEmail = String(profile.email || activeUser?.email || '');
     const isPlaceholderEmail =
       Boolean(profile.is_placeholder_email) ||
       rawEmail.toLowerCase().endsWith('@sistema.sparksmirk.internal');
@@ -50,21 +54,19 @@ export class ContaConfiguracoesModule {
       profile.email_recuperacao || (!isPlaceholderEmail ? rawEmail : '') || '';
     const displayName =
       profile.nome_completo ||
-      currentUser?.user_metadata?.nome_completo ||
+      activeUser?.user_metadata?.nome_completo ||
       profile.username ||
       'Utilizador';
     const roleLabel = ROLE_LABELS[profile.nivel_acesso] || 'Utilizador';
     const usernameValue = profile.username ? `@${profile.username}` : 'Login por email';
     const loginIdentifier = profile.username || recoveryEmail || '—';
     const showRecoveryWarning = !recoveryEmail;
-    const isDarkTheme = document.documentElement.getAttribute('data-erp-theme') === 'dark';
-    const isPrivacyMasked = document.documentElement.getAttribute('data-erp-values-masked') === 'true';
     const state = store.getState();
     const cashAlert = state.cashAlertConfig || { enabled: true, minBalance: 5000, frequency: 'ao_entrar' };
     const canConfigureCashAlert =
+      profile.nivel_acesso === 'administrador' ||
       hasPermission(profile, 'op_obras', 'pagamentos') ||
-      hasPermission(profile, 'rh_recibos', 'emitir') ||
-      hasPermission(profile, 'dashboard', 'valores');
+      hasPermission(profile, 'rh_recibos', 'emitir');
     const cashSummary = canConfigureCashAlert ? computeCompanyCashSummary(state) : null;
     const isCashBelowThreshold =
       Boolean(cashSummary) && cashAlert.enabled && cashSummary.currentBalance < cashAlert.minBalance;
@@ -272,10 +274,10 @@ export class ContaConfiguracoesModule {
               </div>
 
               <ul class="erp-pw-checklist" id="accPwChecklist" style="margin-top:12px;">
-                <li data-rule="minLen">Mínimo 8 caracteres</li>
+                <li data-rule="len">Mínimo 8 caracteres</li>
                 <li data-rule="upper">Letra maiúscula (A–Z)</li>
                 <li data-rule="lower">Letra minúscula (a–z)</li>
-                <li data-rule="number">Pelo menos 1 número (0–9)</li>
+                <li data-rule="digit">Pelo menos 1 número (0–9)</li>
                 <li data-rule="special">Carácter especial (!@#$...)</li>
                 <li data-rule="match">Palavras-passe coincidem</li>
               </ul>
@@ -317,19 +319,19 @@ export class ContaConfiguracoesModule {
                       <div class="erp-field erp-field--full">
                         <label class="erp-check-inline" style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;">
                           <input type="checkbox" id="cfgCashAlertEnabled" name="enabled" ${cashAlert.enabled ? 'checked' : ''} style="width:16px;height:16px;">
-                          <span>Ativar pop-up automático quando o Caixa da Empresa ficar abaixo do limite definido</span>
+                          <span>Ativar aviso automático quando o Caixa da Empresa ficar abaixo do limite definido</span>
                         </label>
                       </div>
                       <div class="erp-field">
                         <label for="cfgCashAlertMin">Limite Mínimo de Caixa (€) *</label>
-                        <input type="text" id="cfgCashAlertMin" name="minBalance" inputmode="numeric" data-euro required value="${escapeHtml(formatEuroInputValue(cashAlert.minBalance))}" placeholder="Ex.: € 5 000,00">
+                        <input type="text" id="cfgCashAlertMin" name="minBalance" inputmode="numeric" data-currency-euro required value="${escapeHtml(formatEuroInputValue(cashAlert.minBalance))}" placeholder="Ex.: € 5 000,00">
                         <span class="erp-field__hint">Se o saldo real cair abaixo deste valor, o gestor é avisado</span>
                       </div>
                       <div class="erp-field">
-                        <label for="cfgCashAlertFreq">Quando exibir o pop-up de alerta</label>
+                        <label for="cfgCashAlertFreq">Quando exibir o aviso de caixa baixo</label>
                         <select id="cfgCashAlertFreq" name="frequency">
                           <option value="ao_entrar" ${cashAlert.frequency === 'ao_entrar' ? 'selected' : ''}>Ao iniciar sessão e após abates/pagamentos</option>
-                          <option value="sempre" ${cashAlert.frequency === 'sempre' ? 'selected' : ''}>Sempre que abrir Dashboard, Obras ou Caixa</option>
+                          <option value="sempre" ${cashAlert.frequency === 'sempre' ? 'selected' : ''}>Sempre que abrir Visão Geral, Obras ou Caixa</option>
                           <option value="diario" ${cashAlert.frequency === 'diario' ? 'selected' : ''}>1 vez por dia (exceto se saldo ficar negativo)</option>
                         </select>
                       </div>
@@ -347,35 +349,16 @@ export class ContaConfiguracoesModule {
               : ''
           }
 
-          <!-- 4. Preferências & Auditoria -->
+          <!-- 4. Segurança & Auditoria da Conta -->
           <div class="erp-form-section">
-            <div class="erp-form-section__title">${canConfigureCashAlert ? '4' : '3'}. Preferências do Posto de Trabalho &amp; Auditoria da Conta</div>
-            <div class="erp-pref-list">
-              <div class="erp-pref-row">
-                <div>
-                  <div class="erp-pref-row__title">Tema da Interface</div>
-                  <div class="erp-pref-row__desc" id="accThemeStatus">${isDarkTheme ? 'Modo Escuro Executivo ativo' : 'Modo Claro Executivo ativo'}</div>
-                </div>
-                <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" id="btnAccSwitchTheme">
-                  ${isDarkTheme ? 'Mudar para Claro' : 'Mudar para Escuro'}
-                </button>
-              </div>
-
-              <div class="erp-pref-row">
-                <div>
-                  <div class="erp-pref-row__title">Privacidade Financeira (€)</div>
-                  <div class="erp-pref-row__desc" id="accPrivacyStatus">${isPrivacyMasked ? 'Valores monetários ocultados no ecrã' : 'Valores monetários visíveis no ecrã'}</div>
-                </div>
-                <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" id="btnAccSwitchPrivacy">
-                  ${isPrivacyMasked ? 'Mostrar Valores' : 'Ocultar Valores'}
-                </button>
-              </div>
-            </div>
-
+            <div class="erp-form-section__title">${canConfigureCashAlert ? '4' : '3'}. Auditoria &amp; Segurança da Conta</div>
+            <p class="erp-cell-sub" style="margin:0 0 12px;">
+              O tema visual (Claro/Escuro) e a ocultação de valores (€) estão sempre disponíveis na barra superior.
+            </p>
             <div class="erp-account-audit">
               <div>
                 <div class="erp-account-id-tile__label">Último Acesso</div>
-                <div class="erp-cell-title">${escapeHtml(formatAuditDate(profile.ultimo_login_em || currentUser?.last_sign_in_at))}</div>
+                <div class="erp-cell-title">${escapeHtml(formatAuditDate(profile.ultimo_login_em || activeUser?.last_sign_in_at))}</div>
               </div>
               <div>
                 <div class="erp-account-id-tile__label">Última Alteração de Senha</div>
@@ -501,13 +484,13 @@ export class ContaConfiguracoesModule {
     const syncChecklist = (forceInvalid = false) => {
       const pw1 = pw1Input?.value || '';
       const pw2 = pw2Input?.value || '';
-      const status = validateStrongPassword(pw1, pw2);
+      const { valid, rules } = validateStrongPassword(pw1, pw2);
       const hasTyped = pw1.length > 0 || pw2.length > 0;
 
       let passed = 0;
-      const ruleKeys = ['minLen', 'upper', 'lower', 'number', 'special', 'match'];
+      const ruleKeys = ['len', 'upper', 'lower', 'digit', 'special', 'match'];
       ruleKeys.forEach((rk) => {
-        if (status[rk]) passed += 1;
+        if (rules[rk]) passed += 1;
       });
 
       if (meterFill && meterLabel) {
@@ -541,12 +524,12 @@ export class ContaConfiguracoesModule {
 
       pwChecklist?.querySelectorAll('li[data-rule]').forEach((li) => {
         const rule = li.dataset.rule;
-        const ok = Boolean(status[rule]);
+        const ok = Boolean(rules[rule]);
         li.classList.toggle('is-valid', ok);
         const shouldMarkInvalid = !ok && (forceInvalid || (rule === 'match' ? pw2.length > 0 : hasTyped));
         li.classList.toggle('is-invalid', shouldMarkInvalid);
       });
-      return status;
+      return { valid, rules };
     };
 
     pw1Input?.addEventListener('input', () => {
@@ -566,7 +549,7 @@ export class ContaConfiguracoesModule {
       const pw1 = pw1Input?.value || '';
       const status = syncChecklist(true);
 
-      if (!status.allOk) {
+      if (!status.valid) {
         showPwError('A nova palavra-passe deve cumprir todos os critérios assinalados a verde.');
         return;
       }
@@ -585,7 +568,7 @@ export class ContaConfiguracoesModule {
 
         const { error } = await supabase.auth.updateUser({ password: pw1 });
         if (error) {
-          throw new Error(error.message || 'Erro ao atualizar a palavra-passe.');
+          throw new Error(translateAuthError(error));
         }
 
         if (pw1Input) pw1Input.value = '';
@@ -601,28 +584,6 @@ export class ContaConfiguracoesModule {
           savePwBtn.querySelector('span').textContent = 'Atualizar Palavra-passe';
         }
       }
-    });
-
-    container.querySelector('#btnAccSwitchTheme')?.addEventListener('click', () => {
-      document.getElementById('btnToggleTheme')?.click();
-      const dark = document.documentElement.getAttribute('data-erp-theme') === 'dark';
-      const statusEl = container.querySelector('#accThemeStatus');
-      const btn = container.querySelector('#btnAccSwitchTheme');
-      if (statusEl) statusEl.textContent = dark ? 'Modo Escuro Executivo ativo' : 'Modo Claro Executivo ativo';
-      if (btn) btn.textContent = dark ? 'Mudar para Claro' : 'Mudar para Escuro';
-    });
-
-    container.querySelector('#btnAccSwitchPrivacy')?.addEventListener('click', () => {
-      document.getElementById('btnToggleValuesVisibility')?.click();
-      const masked = document.documentElement.getAttribute('data-erp-values-masked') === 'true';
-      const statusEl = container.querySelector('#accPrivacyStatus');
-      const btn = container.querySelector('#btnAccSwitchPrivacy');
-      if (statusEl) {
-        statusEl.textContent = masked
-          ? 'Valores monetários ocultados no ecrã'
-          : 'Valores monetários visíveis no ecrã';
-      }
-      if (btn) btn.textContent = masked ? 'Mostrar Valores' : 'Ocultar Valores';
     });
 
     const cashMinInput = container.querySelector('#cfgCashAlertMin');
@@ -655,7 +616,7 @@ export class ContaConfiguracoesModule {
           if (typeof this.onCashAlertUpdated === 'function') {
             this.onCashAlertUpdated(saved);
           }
-          this.render(container, { currentProfile: profile });
+          this.render(container, { currentUser: this.lastUser, currentProfile: profile });
         }
       } finally {
         this.savingCashAlert = false;

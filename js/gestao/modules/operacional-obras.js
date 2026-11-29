@@ -29,6 +29,8 @@ import {
   showToast,
   showBalanceNotification,
   attachEuroMasks,
+  previewStoredDocument,
+  downloadStoredDocument,
 } from '../core/ui.js';
 
 const INVOICE_CATEGORIES = [
@@ -79,8 +81,15 @@ const STATUS_META = {
 
 export class OperacionalObrasModule {
   constructor() {
+    this.statusFilter = 'em_andamento';
     this.typeFilter = 'all';
     this.invoiceCatFilter = 'all';
+  }
+
+  setStatusFilter(status) {
+    if (['all', 'em_andamento', 'a_iniciar', 'concluida'].includes(status)) {
+      this.statusFilter = status;
+    }
   }
 
   render(container, ctx) {
@@ -88,10 +97,20 @@ export class OperacionalObrasModule {
     const canSeeValues = this._can('op_obras', 'valores');
     const canInvoices = canSeeValues && this._can('op_obras', 'faturas');
     const state = store.getState();
-    const { statusFilter, search } = ctx; // 'em_andamento' | 'a_iniciar' | 'concluida'
+    const { search } = ctx;
+    if (ctx.statusFilter && ['em_andamento', 'a_iniciar', 'concluida'].includes(ctx.statusFilter)) {
+      if (this._lastCtxStatus !== ctx.statusFilter) {
+        this._lastCtxStatus = ctx.statusFilter;
+        this.statusFilter = ctx.statusFilter;
+      }
+    } else if (!this.statusFilter) {
+      this.statusFilter = 'em_andamento';
+    }
+    const statusFilter = this.statusFilter;
     const query = (search || '').trim().toLowerCase();
 
-    const byStatus = state.projects.filter((p) => p.status === statusFilter);
+    const byStatus =
+      statusFilter === 'all' ? state.projects : state.projects.filter((p) => p.status === statusFilter);
     const filtered = byStatus.filter((p) => {
       if (this.typeFilter !== 'all' && p.type !== this.typeFilter) return false;
       if (query) {
@@ -100,6 +119,10 @@ export class OperacionalObrasModule {
       }
       return true;
     });
+
+    const cntOngoing = state.projects.filter((p) => p.status === 'em_andamento').length;
+    const cntPlanned = state.projects.filter((p) => p.status === 'a_iniciar').length;
+    const cntDone = state.projects.filter((p) => p.status === 'concluida').length;
 
     // Global & filtered financial + material invoice KPIs
     let totalBudgetPool = 0;
@@ -126,7 +149,10 @@ export class OperacionalObrasModule {
     const totalBudgetRemaining = totalBudgetPool - totalInvoiced;
     const empMap = new Map(state.employees.map((e) => [e.id, e]));
     const techMap = new Map((state.technicalManagers || []).map((t) => [t.id, t]));
-    const statusInfo = STATUS_META[statusFilter] || STATUS_META.em_andamento;
+    const statusInfo =
+      statusFilter === 'all'
+        ? { label: 'Todas as Obras', badge: 'erp-badge--neutral' }
+        : STATUS_META[statusFilter] || STATUS_META.em_andamento;
 
     container.innerHTML = `
       <div class="erp-kpi-grid">
@@ -199,8 +225,22 @@ export class OperacionalObrasModule {
       <div class="erp-panel">
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
-            <h2 class="erp-panel__title">Gestão Operacional — Obras ${escapeHtml(statusInfo.label)}</h2>
+            <h2 class="erp-panel__title">Gestão Operacional — ${escapeHtml(statusInfo.label)}</h2>
             <p class="erp-panel__desc">${canSeeValues ? 'Orçamentos, faturas de compra de materiais (PDF), saldo restante em tempo real e recebimentos.' : 'Acompanhamento técnico, equipas, contratos PDF e prazos das obras.'}</p>
+          </div>
+          <div class="erp-subtabs" role="tablist" aria-label="Filtrar estado das obras">
+            <button type="button" class="erp-subtab ${statusFilter === 'em_andamento' ? 'is-active' : ''}" data-op-status="em_andamento">
+              <span>Em Andamento</span><span class="erp-subtab__badge">${cntOngoing}</span>
+            </button>
+            <button type="button" class="erp-subtab ${statusFilter === 'a_iniciar' ? 'is-active' : ''}" data-op-status="a_iniciar">
+              <span>A Iniciar</span><span class="erp-subtab__badge">${cntPlanned}</span>
+            </button>
+            <button type="button" class="erp-subtab ${statusFilter === 'concluida' ? 'is-active' : ''}" data-op-status="concluida">
+              <span>Concluídas</span><span class="erp-subtab__badge">${cntDone}</span>
+            </button>
+            <button type="button" class="erp-subtab ${statusFilter === 'all' ? 'is-active' : ''}" data-op-status="all">
+              <span>Todas</span><span class="erp-subtab__badge">${state.projects.length}</span>
+            </button>
           </div>
           <div class="erp-panel__actions">
             <select class="erp-select-sm" id="filterProjectType">
@@ -228,7 +268,7 @@ export class OperacionalObrasModule {
 
         ${
           filtered.length === 0
-            ? `<div class="erp-empty">${ICONS.building}<div class="erp-empty__title">Nenhuma obra nesta categoria</div><p>Cadastre uma nova obra ou altere o filtro de tipologia.</p></div>`
+            ? `<div class="erp-empty">${ICONS.building}<div class="erp-empty__title">Nenhuma obra nesta categoria</div><p class="erp-empty__desc">Registe uma nova obra ou altere os filtros de estado e tipologia.</p></div>`
             : `
           <div class="erp-table-wrap">
             <table class="erp-table">
@@ -258,7 +298,7 @@ export class OperacionalObrasModule {
                         ? 'erp-budget-meter__fill--warning'
                         : '';
                     return `
-                    <tr class="erp-proj-row" data-proj-row="${escapeHtml(proj.id)}" title="Clique para consultar os registos desta obra">
+                    <tr class="erp-proj-row" data-proj-row="${escapeHtml(proj.id)}" title="Clique para abrir a ficha desta obra">
                       <td>
                         <div class="erp-cell-title">${escapeHtml(proj.name)}</div>
                         <div class="erp-cell-sub">${escapeHtml(proj.code)} · ${escapeHtml(proj.type)} · ${escapeHtml(proj.district)}</div>
@@ -313,7 +353,7 @@ export class OperacionalObrasModule {
                           ${canInvoices ? `<button type="button" class="erp-icon-btn" title="Lançar Fatura de Compra (PDF)" data-proj-invoice="${escapeHtml(proj.id)}">${ICONS.receipt}</button>` : ''}
                           <button type="button" class="erp-icon-btn" title="${canSeeValues ? 'Ver Faturas, Orçamento &amp; Saldo' : 'Ver Ficha Técnica e Contratos'}" data-proj-view="${escapeHtml(proj.id)}">${ICONS.eye}</button>
                           ${!this._can || this._can('op_obras', 'editar') ? `<button type="button" class="erp-icon-btn" title="Editar Obra" data-proj-edit="${escapeHtml(proj.id)}">${ICONS.edit}</button>` : ''}
-                          ${!this._can || this._can('op_obras', 'excluir') ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Excluir Obra" data-proj-del="${escapeHtml(proj.id)}">${ICONS.trash}</button>` : ''}
+                          ${!this._can || this._can('op_obras', 'excluir') ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Eliminar Obra" data-proj-del="${escapeHtml(proj.id)}">${ICONS.trash}</button>` : ''}
                         </div>
                       </td>
                     </tr>`;
@@ -326,6 +366,13 @@ export class OperacionalObrasModule {
       </div>
     `;
 
+    container.querySelectorAll('[data-op-status]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.statusFilter = btn.dataset.opStatus;
+        store._commit();
+      });
+    });
+
     container.querySelector('#filterProjectType').addEventListener('change', (e) => {
       this.typeFilter = e.target.value;
       store._commit();
@@ -336,13 +383,13 @@ export class OperacionalObrasModule {
     });
 
     container.querySelector('#btnNewProject')?.addEventListener('click', () => {
-      this._openProjectFormModal(null, statusFilter);
+      this._openProjectFormModal(null, statusFilter === 'all' ? 'em_andamento' : statusFilter);
     });
 
     container.querySelectorAll('[data-proj-row]').forEach((row) => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('.erp-row-actions, button, a')) return;
-        this._openProjectHubPopup(row.dataset.projRow);
+        this._openProjectDetailModal(row.dataset.projRow, canSeeValues ? 'invoices' : 'overview');
       });
     });
 
@@ -351,7 +398,7 @@ export class OperacionalObrasModule {
     });
 
     container.querySelectorAll('[data-proj-view]').forEach((btn) => {
-      btn.addEventListener('click', () => this._openProjectDetailModal(btn.dataset.projView, 'invoices'));
+      btn.addEventListener('click', () => this._openProjectDetailModal(btn.dataset.projView, canSeeValues ? 'invoices' : 'overview'));
     });
 
     container.querySelectorAll('[data-proj-edit]').forEach((btn) => {
@@ -366,11 +413,13 @@ export class OperacionalObrasModule {
         const proj = store.getState().projects.find((p) => p.id === btn.dataset.projDel);
         if (!proj) return;
         confirmAction({
-          title: 'Excluir Obra',
+          title: 'Eliminar Obra',
           message: `Tem a certeza de que pretende eliminar a obra "${proj.name}" (${proj.code}), todas as faturas lançadas e o respetivo orçamento?`,
-          onConfirm: () => {
-            store.deleteProject(proj.id);
-            showToast(`Obra ${proj.code} eliminada.`);
+          onConfirm: async () => {
+            const res = await store.deleteProject(proj.id);
+            if (res !== null) {
+              showToast(`Obra ${proj.code} eliminada.`);
+            }
           },
         });
       });
@@ -890,18 +939,30 @@ export class OperacionalObrasModule {
         modal.querySelectorAll('[data-toggle-pay]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const payId = btn.dataset.togglePay;
-            const updatedPayments = (proj.payments || []).map((p) => {
-              if (p.id !== payId) return p;
-              const nextStatus = p.status === 'pago' ? 'em_aberto' : 'pago';
-              return {
-                ...p,
-                status: nextStatus,
-                paidDate: nextStatus === 'pago' ? todayISO() : '',
-              };
+            const currentPay = (proj.payments || []).find((p) => p.id === payId);
+            if (!currentPay) return;
+            const nextStatus = currentPay.status === 'pago' ? 'em_aberto' : 'pago';
+            confirmAction({
+              title: nextStatus === 'pago' ? 'Confirmar Recebimento de Parcela' : 'Reabrir Parcela como Em Aberto',
+              message:
+                nextStatus === 'pago'
+                  ? `Confirmar o pagamento de ${formatCurrency(currentPay.amount)} ("${currentPay.description}") e creditar no Caixa da Empresa?`
+                  : `Reabrir a parcela "${currentPay.description}" (${formatCurrency(currentPay.amount)}) e remover o crédito do Caixa?`,
+              confirmLabel: nextStatus === 'pago' ? 'Confirmar Pago' : 'Reabrir Parcela',
+              confirmVariant: nextStatus === 'pago' ? 'primary' : 'warning',
+              onConfirm: async () => {
+                const updatedPayments = (proj.payments || []).map((p) =>
+                  p.id === payId
+                    ? { ...p, status: nextStatus, paidDate: nextStatus === 'pago' ? todayISO() : '' }
+                    : p
+                );
+                const res = await store.updateProject(proj.id, { payments: updatedPayments });
+                if (res !== null) {
+                  showToast('Estado da parcela atualizado.');
+                  this._openProjectDetailModal(proj.id, 'payments');
+                }
+              },
             });
-            store.updateProject(proj.id, { payments: updatedPayments });
-            showToast('Estado da parcela atualizado.');
-            this._openProjectDetailModal(proj.id, 'payments');
           });
         });
 
@@ -929,10 +990,12 @@ export class OperacionalObrasModule {
             confirmAction({
               title: 'Remover Contrato da Obra',
               message: `Tem a certeza de que pretende eliminar o contrato "${ctr.title}"?`,
-              onConfirm: () => {
-                store.deleteProjectContract(ctr.id);
-                showToast('Contrato removido.');
-                this._openProjectDetailModal(proj.id, 'contracts');
+              onConfirm: async () => {
+                const res = await store.deleteProjectContract(ctr.id);
+                if (res !== null) {
+                  showToast('Contrato removido.');
+                  this._openProjectDetailModal(proj.id, 'contracts');
+                }
               },
             });
           });
@@ -945,7 +1008,7 @@ export class OperacionalObrasModule {
     const state = store.getState();
     const proj = state.projects.find((p) => p.id === defaultProjectId || p.code === defaultProjectId) || state.projects[0];
     if (!proj) {
-      showToast('Cadastre primeiro uma obra antes de anexar contratos.', 'warning');
+      showToast('Registe primeiro uma obra antes de anexar contratos.', 'warning');
       return;
     }
 
@@ -1071,40 +1134,21 @@ export class OperacionalObrasModule {
   }
 
   async _previewContractFileById(contractId) {
-    const record = await getProjectContractFile(contractId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const isPdf = (record.type || '').includes('pdf') || record.name.toLowerCase().endsWith('.pdf');
-
-    openModal({
-      title: `Contrato da Obra — ${record.name}`,
-      subtitle: `${Math.max(1, Math.round(record.size / 1024))} KB`,
-      size: 'wide',
-      bodyHtml: isPdf
-        ? `<iframe class="erp-attachment-preview" src="${url}" title="Pré-visualização do contrato"></iframe>`
-        : `<img class="erp-attachment-img" src="${url}" alt="Contrato da obra">`,
-      footerHtml: `
-        <button type="button" class="erp-btn erp-btn--outline" data-modal-close>Fechar</button>
-        <a href="${url}" download="${escapeHtml(record.name)}" class="erp-btn erp-btn--primary">${ICONS.download}<span>Descarregar Contrato</span></a>
-      `,
+    await previewStoredDocument({
+      fetchFile: getProjectContractFile,
+      id: contractId,
+      titlePrefix: 'Contrato da Obra',
+      fallbackError: 'Não foi possível carregar o contrato da obra.',
     });
   }
 
   async _downloadContractFileById(contractId) {
-    const record = await getProjectContractFile(contractId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = record.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    await downloadStoredDocument({
+      fetchFile: getProjectContractFile,
+      id: contractId,
+      fallbackName: `contrato-obra-${contractId}.pdf`,
+      fallbackError: 'Não foi possível descarregar o contrato da obra.',
+    });
   }
 
   openLaunchInvoiceModal(defaultProjectId = null, returnToDetailId = null) {
@@ -1114,7 +1158,7 @@ export class OperacionalObrasModule {
     }
     const state = store.getState();
     if (!state.projects || state.projects.length === 0) {
-      showToast('Cadastre primeiro uma obra antes de lançar faturas.', 'warning');
+      showToast('Registe primeiro uma obra antes de lançar faturas.', 'warning');
       return;
     }
 
@@ -1130,7 +1174,7 @@ export class OperacionalObrasModule {
         <div class="erp-form-section">
           <div class="erp-form-section__title">1. Obra &amp; Dados da Fatura de Compra</div>
           <div class="erp-form-grid erp-form-grid--3">
-            <div class="erp-field" style="grid-column:span 2;">
+            <div class="erp-field erp-form-span-2">
               <label for="invProject">Obra Associada *</label>
               <select id="invProject" required>
                 ${state.projects
@@ -1178,19 +1222,19 @@ export class OperacionalObrasModule {
           <div class="erp-invoice-sim">
             <div>
               <div class="erp-summary-item__label">Orçamento Geral</div>
-              <div class="erp-summary-item__val" id="simBudget">€0,00</div>
+              <div class="erp-summary-item__val" id="simBudget">€ 0,00</div>
             </div>
             <div>
               <div class="erp-summary-item__label">Já Gasto (<span id="simCount">0</span> fat.)</div>
-              <div class="erp-summary-item__val erp-summary-item__val--warning" id="simSpent">€0,00</div>
+              <div class="erp-summary-item__val erp-summary-item__val--warning" id="simSpent">€ 0,00</div>
             </div>
             <div>
               <div class="erp-summary-item__label">Nova Fatura</div>
-              <div class="erp-summary-item__val" id="simNew">+ €0,00</div>
+              <div class="erp-summary-item__val" id="simNew">+ € 0,00</div>
             </div>
             <div>
               <div class="erp-summary-item__label">Saldo Restante Após Fatura</div>
-              <div class="erp-summary-item__val erp-summary-item__val--success" id="simRemaining">€0,00</div>
+              <div class="erp-summary-item__val erp-summary-item__val--success" id="simRemaining">€ 0,00</div>
             </div>
           </div>
         </div>
@@ -1350,40 +1394,21 @@ export class OperacionalObrasModule {
   }
 
   async _previewInvoiceFileById(invoiceId) {
-    const record = await getProjectInvoiceFile(invoiceId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const isPdf = (record.type || '').includes('pdf') || record.name.toLowerCase().endsWith('.pdf');
-
-    openModal({
-      title: `Fatura Anexada — ${record.name}`,
-      subtitle: `${Math.max(1, Math.round(record.size / 1024))} KB`,
-      size: 'wide',
-      bodyHtml: isPdf
-        ? `<iframe class="erp-attachment-preview" src="${url}" title="Pré-visualização da fatura"></iframe>`
-        : `<img class="erp-attachment-img" src="${url}" alt="Fatura de obra">`,
-      footerHtml: `
-        <button type="button" class="erp-btn erp-btn--outline" data-modal-close>Fechar</button>
-        <a href="${url}" download="${escapeHtml(record.name)}" class="erp-btn erp-btn--primary">${ICONS.download}<span>Descarregar</span></a>
-      `,
+    await previewStoredDocument({
+      fetchFile: getProjectInvoiceFile,
+      id: invoiceId,
+      titlePrefix: 'Fatura Anexada',
+      fallbackError: 'Ficheiro da fatura indisponível.',
     });
   }
 
   async _downloadInvoiceFileById(invoiceId) {
-    const record = await getProjectInvoiceFile(invoiceId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = record.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    await downloadStoredDocument({
+      fetchFile: getProjectInvoiceFile,
+      id: invoiceId,
+      fallbackName: 'fatura-obra.pdf',
+      fallbackError: 'Ficheiro da fatura indisponível.',
+    });
   }
 
   openNewProject(defaultStatus) {
@@ -1511,8 +1536,17 @@ export class OperacionalObrasModule {
         )
         .join('');
 
+    const hasFinanceTab = canSeeValues && (canManageBudget || canManagePayments);
+
     const bodyHtml = `
       <form id="projectForm">
+        <div class="erp-detail-tabs" role="tablist">
+          <button type="button" class="erp-detail-tab is-active" data-proj-form-tab="geral">1. Dados &amp; Equipa</button>
+          ${hasFinanceTab ? '<button type="button" class="erp-detail-tab" data-proj-form-tab="financeiro">2. Orçamento &amp; Pagamentos</button>' : ''}
+          <button type="button" class="erp-detail-tab" data-proj-form-tab="documentos">${hasFinanceTab ? '3.' : '2.'} ${canSeeValues && canManageInvoices ? 'Faturas &amp; Contratos' : 'Contratos da Obra'}</button>
+        </div>
+
+        <div data-proj-form-panel="geral">
         <div class="erp-form-section">
           <div class="erp-form-section__title">1. Identificação &amp; Enquadramento da Obra</div>
           <div class="erp-form-grid erp-form-grid--3">
@@ -1520,7 +1554,7 @@ export class OperacionalObrasModule {
               <label for="projCode">Código da Obra *</label>
               <input type="text" id="projCode" name="code" required value="${escapeHtml(proj.code)}">
             </div>
-            <div class="erp-field" style="grid-column:span 2;">
+            <div class="erp-field erp-form-span-2">
               <label for="projName">Designação da Obra *</label>
               <input type="text" id="projName" name="name" required value="${escapeHtml(proj.name)}" placeholder="Ex.: Remodelação Integral — Edifício Avenida">
             </div>
@@ -1548,7 +1582,7 @@ export class OperacionalObrasModule {
                 ${DISTRICTS.map((d) => `<option value="${escapeHtml(d)}" ${proj.district === d ? 'selected' : ''}>${escapeHtml(d)}</option>`).join('')}
               </select>
             </div>
-            <div class="erp-field" style="grid-column:span 2;">
+            <div class="erp-field erp-form-span-2">
               <label for="projAddress">Morada da Obra</label>
               <input type="text" id="projAddress" name="address" value="${escapeHtml(proj.address)}" placeholder="Rua, número e código postal">
             </div>
@@ -1611,7 +1645,7 @@ export class OperacionalObrasModule {
               </select>
               ${
                 (state.technicalManagers || []).length === 0
-                  ? '<span class="erp-field__hint">Ainda não existem técnicos registados. Cadastre na aba "Responsáveis Técnicos".</span>'
+                  ? '<span class="erp-field__hint">Ainda não existem técnicos registados. Registe na aba "Responsáveis Técnicos".</span>'
                   : ''
               }
             </div>
@@ -1670,10 +1704,11 @@ export class OperacionalObrasModule {
             </div>
           </div>
         </div>
+        </div>
 
         ${
-          canSeeValues
-            ? `
+          hasFinanceTab
+            ? `<div data-proj-form-panel="financeiro" hidden>
         ${
           canManageBudget
             ? `<div class="erp-form-section">
@@ -1702,10 +1737,10 @@ export class OperacionalObrasModule {
                  </div>
                  <div class="erp-line-list" id="budgetLinesContainer">${renderBudgetRows(proj.budget.items)}</div>
                  <div class="erp-summary-box" style="margin-top:12px;">
-                   <div><div class="erp-summary-item__label">Subtotal Artigos</div><div class="erp-summary-item__val" id="formBudSub">€0,00</div></div>
-                   <div><div class="erp-summary-item__label">Contingência</div><div class="erp-summary-item__val" id="formBudCont">€0,00</div></div>
-                   <div><div class="erp-summary-item__label">IVA</div><div class="erp-summary-item__val" id="formBudVat">€0,00</div></div>
-                   <div><div class="erp-summary-item__label">Total Orçamentado c/ IVA</div><div class="erp-summary-item__val erp-summary-item__val--accent" id="formBudGross">€0,00</div></div>
+                   <div><div class="erp-summary-item__label">Subtotal Artigos</div><div class="erp-summary-item__val" id="formBudSub">€ 0,00</div></div>
+                   <div><div class="erp-summary-item__label">Contingência</div><div class="erp-summary-item__val" id="formBudCont">€ 0,00</div></div>
+                   <div><div class="erp-summary-item__label">IVA</div><div class="erp-summary-item__val" id="formBudVat">€ 0,00</div></div>
+                   <div><div class="erp-summary-item__label">Total Orçamentado c/ IVA</div><div class="erp-summary-item__val erp-summary-item__val--accent" id="formBudGross">€ 0,00</div></div>
                  </div>
                </div>`
             : ''
@@ -1720,67 +1755,70 @@ export class OperacionalObrasModule {
                  </div>
                  <div class="erp-line-list" id="paymentLinesContainer">${renderPaymentRows(proj.payments)}</div>
                  <div class="erp-summary-box" style="margin-top:12px;">
-                   <div><div class="erp-summary-item__label">Total Orçamentado</div><div class="erp-summary-item__val" id="formPayContract">€0,00</div></div>
-                   <div><div class="erp-summary-item__label">Total Pago</div><div class="erp-summary-item__val erp-summary-item__val--success" id="formPayPaid">€0,00</div></div>
-                   <div><div class="erp-summary-item__label">Saldo em Aberto</div><div class="erp-summary-item__val erp-summary-item__val--danger" id="formPayOpen">€0,00</div></div>
+                   <div><div class="erp-summary-item__label">Total Orçamentado</div><div class="erp-summary-item__val" id="formPayContract">€ 0,00</div></div>
+                   <div><div class="erp-summary-item__label">Total Pago</div><div class="erp-summary-item__val erp-summary-item__val--success" id="formPayPaid">€ 0,00</div></div>
+                   <div><div class="erp-summary-item__label">Saldo em Aberto</div><div class="erp-summary-item__val erp-summary-item__val--danger" id="formPayOpen">€ 0,00</div></div>
                    <div><div class="erp-summary-item__label">Parcelas Lançadas</div><div class="erp-summary-item__val" id="formPayCount">0</div></div>
                  </div>
                </div>`
             : ''
         }
-
-        ${
-          canManageInvoices
-            ? `<div class="erp-form-section">
-                 <div class="erp-form-section__title">5. Faturas de Materiais &amp; Compras da Obra (PDF) — Abate em Tempo Real</div>
-                 <div class="erp-inline-invoice-box">
-                   <div class="erp-form-grid erp-form-grid--3">
-                     <div class="erp-field">
-                       <label for="formInvAmount">Qual o valor da fatura? (€) *</label>
-                       <input type="text" inputmode="numeric" data-currency-euro id="formInvAmount" placeholder="€ 0,00">
-                     </div>
-                     <div class="erp-field">
-                       <label for="formInvNumber">N.º Fatura / Documento *</label>
-                       <input type="text" id="formInvNumber" placeholder="Ex.: FT 2026/0012">
-                     </div>
-                     <div class="erp-field">
-                       <label for="formInvSupplier">Fornecedor / Armazém *</label>
-                       <input type="text" id="formInvSupplier" placeholder="Ex.: Leroy Merlin, Maxmat">
-                     </div>
-                     <div class="erp-field">
-                       <label for="formInvCategory">Categoria de Custo</label>
-                       <select id="formInvCategory">
-                         ${INVOICE_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}
-                       </select>
-                     </div>
-                     <div class="erp-field">
-                       <label for="formInvDate">Data da Fatura</label>
-                       <input type="date" id="formInvDate" value="${todayISO()}">
-                     </div>
-                     <div class="erp-field">
-                       <label for="formInvFile">Anexar PDF / Foto da Fatura</label>
-                       <input type="file" id="formInvFile" accept=".pdf,image/*">
-                     </div>
-                   </div>
-                   <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap;">
-                     <span class="erp-cell-sub" id="formInvFileLabel">Anexe o PDF da fatura e indique o valor para descontar do orçamento geral.</span>
-                     <button type="button" class="erp-btn erp-btn--primary erp-btn--sm" id="btnAddFormInvoice">
-                       ${ICONS.plus}<span>Anexar Fatura PDF &amp; Abater Saldo</span>
-                     </button>
-                   </div>
-                 </div>
-                 <div class="erp-summary-box" style="margin-bottom:12px;">
-                   <div><div class="erp-summary-item__label">Orçamento Geral</div><div class="erp-summary-item__val" id="formInvBudget">€0,00</div></div>
-                   <div><div class="erp-summary-item__label">Total em Faturas (<span id="formInvCount">0</span>)</div><div class="erp-summary-item__val erp-summary-item__val--warning" id="formInvSpent">€0,00</div></div>
-                   <div><div class="erp-summary-item__label">Consumido</div><div class="erp-summary-item__val" id="formInvPct">0%</div></div>
-                   <div><div class="erp-summary-item__label">Saldo Disponível (Real Time)</div><div class="erp-summary-item__val erp-summary-item__val--success" id="formInvRemaining">€0,00</div></div>
-                 </div>
-                 <div id="projRegimeNotice" class="erp-cell-sub" style="margin-bottom:8px;"></div>
-                 <div id="formInvoicesList"></div>
-               </div>`
+        </div>`
             : ''
         }
-        `
+
+        <div data-proj-form-panel="documentos" hidden>
+        ${
+          canSeeValues
+            ? canManageInvoices
+              ? `<div class="erp-form-section">
+                   <div class="erp-form-section__title">5. Faturas de Materiais &amp; Compras da Obra (PDF) — Abate em Tempo Real</div>
+                   <div class="erp-inline-invoice-box">
+                     <div class="erp-form-grid erp-form-grid--3">
+                       <div class="erp-field">
+                         <label for="formInvAmount">Qual o valor da fatura? (€) *</label>
+                         <input type="text" inputmode="numeric" data-currency-euro id="formInvAmount" placeholder="€ 0,00">
+                       </div>
+                       <div class="erp-field">
+                         <label for="formInvNumber">N.º Fatura / Documento *</label>
+                         <input type="text" id="formInvNumber" placeholder="Ex.: FT 2026/0012">
+                       </div>
+                       <div class="erp-field">
+                         <label for="formInvSupplier">Fornecedor / Armazém *</label>
+                         <input type="text" id="formInvSupplier" placeholder="Ex.: Leroy Merlin, Maxmat">
+                       </div>
+                       <div class="erp-field">
+                         <label for="formInvCategory">Categoria de Custo</label>
+                         <select id="formInvCategory">
+                           ${INVOICE_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}
+                         </select>
+                       </div>
+                       <div class="erp-field">
+                         <label for="formInvDate">Data da Fatura</label>
+                         <input type="date" id="formInvDate" value="${todayISO()}">
+                       </div>
+                       <div class="erp-field">
+                         <label for="formInvFile">Anexar PDF / Foto da Fatura</label>
+                         <input type="file" id="formInvFile" accept=".pdf,image/*">
+                       </div>
+                     </div>
+                     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap;">
+                       <span class="erp-cell-sub" id="formInvFileLabel">Anexe o PDF da fatura e indique o valor para descontar do orçamento geral.</span>
+                       <button type="button" class="erp-btn erp-btn--primary erp-btn--sm" id="btnAddFormInvoice">
+                         ${ICONS.plus}<span>Anexar Fatura PDF &amp; Abater Saldo</span>
+                       </button>
+                     </div>
+                   </div>
+                   <div class="erp-summary-box" style="margin-bottom:12px;">
+                     <div><div class="erp-summary-item__label">Orçamento Geral</div><div class="erp-summary-item__val" id="formInvBudget">€ 0,00</div></div>
+                     <div><div class="erp-summary-item__label">Total em Faturas (<span id="formInvCount">0</span>)</div><div class="erp-summary-item__val erp-summary-item__val--warning" id="formInvSpent">€ 0,00</div></div>
+                     <div><div class="erp-summary-item__label">Consumido</div><div class="erp-summary-item__val" id="formInvPct">0%</div></div>
+                     <div><div class="erp-summary-item__label">Saldo Disponível (Real Time)</div><div class="erp-summary-item__val erp-summary-item__val--success" id="formInvRemaining">€ 0,00</div></div>
+                   </div>
+                   <div id="projRegimeNotice" class="erp-cell-sub" style="margin-bottom:8px;"></div>
+                   <div id="formInvoicesList"></div>
+                 </div>`
+              : ''
             : `<div class="erp-form-section">
                  <div class="erp-inline-invoice-box">
                    <strong>Orçamentos, pagamentos e faturas financeiros ocultos</strong>
@@ -1790,7 +1828,7 @@ export class OperacionalObrasModule {
         }
 
         <div class="erp-form-section">
-          <div class="erp-form-section__title">6. Contratos da Obra (PDF)</div>
+          <div class="erp-form-section__title">${hasFinanceTab && canManageInvoices ? '6.' : canSeeValues && canManageInvoices ? '4.' : '3.'} Contratos da Obra (PDF)</div>
           <div class="erp-inline-invoice-box">
             <div class="erp-form-grid erp-form-grid--3">
               <div class="erp-field">
@@ -1805,7 +1843,7 @@ export class OperacionalObrasModule {
                 <label for="formCtrDate">Data do Contrato</label>
                 <input type="date" id="formCtrDate" value="${todayISO()}">
               </div>
-              <div class="erp-field" style="grid-column:span 2;">
+              <div class="erp-field erp-form-span-2">
                 <label for="formCtrFile">Anexar Contrato em PDF / Imagem (até 10 MB)</label>
                 <input type="file" id="formCtrFile" accept=".pdf,image/*">
               </div>
@@ -1818,6 +1856,7 @@ export class OperacionalObrasModule {
             <div class="erp-cell-sub" id="formCtrFileLabel" style="margin-top:6px;">Anexe o contrato assinado em PDF para ficar disponível na lista de contratos da obra.</div>
           </div>
           <div id="formContractsList"></div>
+        </div>
         </div>
       </form>
     `;
@@ -1837,7 +1876,7 @@ export class OperacionalObrasModule {
     const deletedContractIds = [];
 
     openModal({
-      title: isEdit ? `Editar Obra — ${proj.code}` : 'Cadastrar Nova Obra & Orçamento',
+      title: isEdit ? `Editar Obra — ${proj.code}` : 'Registar Nova Obra & Orçamento',
       subtitle: 'Formulário operacional completo Spark & Smirk, Lda.',
       size: 'wide',
       bodyHtml,
@@ -1846,6 +1885,27 @@ export class OperacionalObrasModule {
         <button type="submit" form="projectForm" class="erp-btn erp-btn--primary" id="btnSubmitProject">${isEdit ? 'Guardar Alterações' : 'Registar Obra'}</button>
       `,
       onMount: (modal) => {
+        const setFormTab = (tabName) => {
+          modal.querySelectorAll('[data-proj-form-tab]').forEach((btn) => {
+            btn.classList.toggle('is-active', btn.dataset.projFormTab === tabName);
+          });
+          modal.querySelectorAll('[data-proj-form-panel]').forEach((panel) => {
+            panel.hidden = panel.dataset.projFormPanel !== tabName;
+          });
+        };
+
+        modal.querySelectorAll('[data-proj-form-tab]').forEach((btn) => {
+          btn.addEventListener('click', () => setFormTab(btn.dataset.projFormTab));
+        });
+
+        modal.querySelector('#projectForm')?.addEventListener(
+          'invalid',
+          (ev) => {
+            const panel = ev.target.closest('[data-proj-form-panel]');
+            if (panel?.hidden) setFormTab(panel.dataset.projFormPanel);
+          },
+          true
+        );
         const budWrap = modal.querySelector('#budgetLinesContainer');
         const payWrap = modal.querySelector('#paymentLinesContainer');
         const vatSelect = modal.querySelector('#projVat');

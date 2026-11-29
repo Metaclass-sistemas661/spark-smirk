@@ -32,6 +32,7 @@ import {
   authenticatedApiFetch,
   signOutUser,
   isRecoverySessionToken,
+  translateAuthError,
   validateStrongPassword,
 } from '../shared/supabase-client.js';
 
@@ -80,6 +81,12 @@ const ROUTES = {
     kicker: 'Recursos Humanos',
     title: 'Candidaturas & Recrutamento',
     perm: ['rh_funcionarios', 'ver'],
+  },
+  'op-obras': {
+    kicker: 'Operacional',
+    title: 'Obras & Orçamentos',
+    status: null,
+    perm: ['op_obras', 'ver'],
   },
   'op-andamento': {
     kicker: 'Operacional',
@@ -139,11 +146,10 @@ class ErpApp {
 
     this.dashboard = new DashboardModule({
       onNavigate: (route, openProjectId = null) => {
-        if (!this._canAccessRoute(route)) {
+        if (!this._applyRouteNavigation(route)) {
           showToast('Sem permissão para aceder a este módulo.', 'warning');
           return;
         }
-        this.activeRoute = route;
         this.render();
         if (openProjectId && this.opObras) {
           this.opObras.openProjectDetail(openProjectId);
@@ -245,11 +251,10 @@ class ErpApp {
     document.querySelectorAll('[data-route]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextRoute = btn.dataset.route;
-        if (!this._canAccessRoute(nextRoute)) {
+        if (!this._applyRouteNavigation(nextRoute)) {
           showToast('Sem permissão para aceder a este módulo.', 'warning');
           return;
         }
-        this.activeRoute = nextRoute;
         this._closeMobileSidebar();
         this.render();
         this._evaluateCashLowAlert({ onNavigate: true });
@@ -715,19 +720,31 @@ class ErpApp {
     });
   }
 
+  _applyRouteNavigation(route) {
+    if (!route || !this._canAccessRoute(route)) return false;
+    const alias = ROUTES[route];
+    if (alias && ['op-andamento', 'op-iniciar', 'op-concluidas'].includes(route)) {
+      this.opObras?.setStatusFilter?.(alias.status || 'em_andamento');
+      this.activeRoute = 'op-obras';
+    } else {
+      this.activeRoute = route;
+    }
+    return true;
+  }
+
   _openGlobalSearchResult(item) {
     const targetRoute = item?.route;
-    if (targetRoute && this._canAccessRoute(targetRoute)) {
-      this.activeRoute = targetRoute;
+    if (targetRoute) {
+      if (!this._applyRouteNavigation(targetRoute)) {
+        showToast('Sem permissão para abrir este registo.', 'warning');
+        return;
+      }
       if (item.group === 'employees') {
         this.rhFuncionarios.viewMode = 'directory';
       } else if (item.group === 'cash') {
         this.relatoriosAvancados.viewMode = 'cash';
       }
       this.render();
-    } else if (targetRoute && !this._canAccessRoute(targetRoute)) {
-      showToast('Sem permissão para abrir este registo.', 'warning');
-      return;
     }
 
     if (item.group === 'employees' && item.targetId) {
@@ -799,7 +816,7 @@ class ErpApp {
               ${ICONS.clock}
             </span>
             <div>
-              <h3 style="margin:0;font-size:17px;font-weight:800;color:var(--erp-heading,#0f172a);">Você ainda está aí?</h3>
+              <h3 style="margin:0;font-size:17px;font-weight:800;color:var(--erp-heading,#0f172a);">Continua com sessão ativa?</h3>
               <p style="margin:2px 0 0;font-size:12.5px;color:var(--erp-text-muted,#64748b);">Proteção automática de sessão Spark &amp; Smirk ERP</p>
             </div>
           </div>
@@ -884,6 +901,20 @@ class ErpApp {
     ['mousedown', 'keydown', 'scroll', 'touchstart', 'pointermove'].forEach((evt) => {
       window.addEventListener(evt, resetTimer, { passive: true });
     });
+
+    if (!this._boundAuthRequired) {
+      this._boundAuthRequired = true;
+      window.addEventListener('spark:auth-required', (ev) => {
+        const errCode = ev?.detail?.error;
+        if (errCode === 'SESSION_TIMED_OUT' || errCode === 'TOKEN_REVOKED' || errCode === 'INVALID_TOKEN') {
+          removeOverlay();
+          this._logout('timeout');
+        } else if (errCode === 'PASSWORD_CHANGE_REQUIRED') {
+          window.location.reload();
+        }
+      });
+    }
+
     lastThrottleReset = 0;
     resetTimer();
   }
@@ -1035,15 +1066,15 @@ class ErpApp {
       this.render();
       this.rhRecibos.openNewPayslip(this.month);
     } else if (action === 'new-project') {
-      const targetStatus = ROUTES[this.activeRoute]?.status || 'em_andamento';
-      if (!ROUTES[this.activeRoute]?.status) {
-        this.activeRoute = 'op-andamento';
+      const targetStatus = ROUTES[this.activeRoute]?.status || this.opObras.statusFilter || 'em_andamento';
+      if (this.activeRoute !== 'op-obras' && !ROUTES[this.activeRoute]?.status) {
+        this.activeRoute = 'op-obras';
       }
       this.render();
-      this.opObras.openNewProject(targetStatus);
+      this.opObras.openNewProject(targetStatus === 'all' ? 'em_andamento' : targetStatus);
     } else if (action === 'new-invoice') {
-      if (!ROUTES[this.activeRoute]?.status) {
-        this.activeRoute = 'op-andamento';
+      if (this.activeRoute !== 'op-obras' && !ROUTES[this.activeRoute]?.status) {
+        this.activeRoute = 'op-obras';
       }
       this.render();
       this.opObras.openLaunchInvoiceModal();
@@ -1052,7 +1083,8 @@ class ErpApp {
       this.render();
       this.opResponsaveis.openNewTechnicalManager();
     } else if (action === 'view-ongoing') {
-      this.activeRoute = 'op-andamento';
+      this.activeRoute = 'op-obras';
+      this.opObras.setStatusFilter('em_andamento');
       this.render();
     } else if (action === 'new-user') {
       this.activeRoute = 'admin-utilizadores';
@@ -1076,6 +1108,7 @@ class ErpApp {
     setBadge('cntPayroll', state.employees.filter((e) => e.status === 'ativo').length);
     setBadge('cntPayslips', state.payslips.length);
     setBadge('cntCandidates', (state.candidates || []).length);
+    setBadge('cntObras', state.projects.length);
     setBadge('cntAndamento', state.projects.filter((p) => p.status === 'em_andamento').length);
     setBadge('cntIniciar', state.projects.filter((p) => p.status === 'a_iniciar').length);
     setBadge('cntConcluidas', state.projects.filter((p) => p.status === 'concluida').length);
@@ -1108,8 +1141,11 @@ class ErpApp {
     if (this.kickerEl) this.kickerEl.textContent = route.kicker;
     if (this.titleEl) this.titleEl.textContent = route.title;
 
+    const highlightedNavRoute = ['op-andamento', 'op-iniciar', 'op-concluidas'].includes(this.activeRoute)
+      ? 'op-obras'
+      : this.activeRoute;
     document.querySelectorAll('[data-route]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.route === this.activeRoute);
+      btn.classList.toggle('is-active', btn.dataset.route === highlightedNavRoute);
     });
 
     this._updateSidebarBadges();
@@ -1225,11 +1261,12 @@ function showForcedPasswordChangeGate({ user, profile, onComplete }) {
         password: newPwInput.value,
       });
       if (updateErr) {
-        throw new Error(updateErr.message || 'Não foi possível atualizar a palavra-passe.');
+        throw new Error(translateAuthError(updateErr));
       }
 
       const completion = await authenticatedApiFetch('/api/auth/complete-password-change', {
         method: 'POST',
+        body: { newPassword: newPwInput.value },
       });
 
       const updatedProfile = completion?.profile || {
@@ -1239,7 +1276,7 @@ function showForcedPasswordChangeGate({ user, profile, onComplete }) {
       showToast('Palavra-passe definitiva guardada com segurança!');
       onComplete(updatedProfile);
     } catch (err) {
-      showGateError(err?.message || 'Não foi possível atualizar a sua palavra-passe.');
+      showGateError(translateAuthError(err) || err?.message || 'Não foi possível atualizar a sua palavra-passe.');
       if (saveBtn) {
         saveBtn.disabled = false;
         saveBtn.textContent = 'Guardar Nova Palavra-passe e Entrar';

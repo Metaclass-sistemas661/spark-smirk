@@ -350,13 +350,11 @@ declare
   v_internal_email text := 'adminspark@sistema.sparksmirk.internal';
   v_full_perms jsonb := '{
     "dashboard": {"ver": true, "valores": true},
-    "rh_funcionarios": {"ver": true, "criar": true, "editar": true, "excluir": true, "assiduidade": true, "ordenados": true, "pagamentos": true},
+    "rh_funcionarios": {"ver": true, "criar": true, "editar": true, "excluir": true, "assiduidade": true, "ordenados": true, "pagamentos": true, "exames_medicos": true},
     "rh_recibos": {"ver": true, "emitir": true, "anexar": true, "excluir": true},
     "op_obras": {"ver": true, "criar": true, "editar": true, "excluir": true, "valores": true, "orcamentos": true, "pagamentos": true, "faturas": true, "responsaveis": true},
     "admin_utilizadores": {"ver": true, "criar": true, "editar": true, "excluir": true}
   }'::jsonb;
-  v_app_meta jsonb;
-  v_user_meta jsonb;
 begin
   select p.id into v_admin_id
   from seguranca.perfis_utilizadores p
@@ -371,88 +369,9 @@ begin
     limit 1;
   end if;
 
-  v_app_meta := jsonb_build_object(
-    'provider', 'email',
-    'providers', jsonb_build_array('email'),
-    'nivel_acesso', 'administrador',
-    'permissoes', v_full_perms,
-    'must_change_password', true,
-    'ativo', true,
-    'username', 'adminspark'
-  );
-
-  v_user_meta := jsonb_build_object(
-    'nome_completo', 'Administrador Geral',
-    'cargo', 'Direção / Administrador Geral',
-    'departamento', 'Administração',
-    'username', 'adminspark'
-  );
-
   if v_admin_id is null then
-    v_admin_id := gen_random_uuid();
-
-    insert into auth.users (
-      instance_id,
-      id,
-      aud,
-      role,
-      email,
-      encrypted_password,
-      email_confirmed_at,
-      last_sign_in_at,
-      raw_app_meta_data,
-      raw_user_meta_data,
-      created_at,
-      updated_at,
-      confirmation_token,
-      email_change,
-      email_change_token_new,
-      recovery_token
-    )
-    values (
-      '00000000-0000-0000-0000-000000000000',
-      v_admin_id,
-      'authenticated',
-      'authenticated',
-      v_internal_email,
-      extensions.crypt('Adminspark123', extensions.gen_salt('bf')),
-      now(),
-      null,
-      v_app_meta,
-      v_user_meta,
-      now(),
-      now(),
-      '',
-      '',
-      '',
-      ''
-    );
-
-    insert into auth.identities (
-      id,
-      user_id,
-      provider_id,
-      identity_data,
-      provider,
-      last_sign_in_at,
-      created_at,
-      updated_at
-    )
-    values (
-      gen_random_uuid(),
-      v_admin_id,
-      v_admin_id::text,
-      jsonb_build_object(
-        'sub', v_admin_id::text,
-        'email', v_internal_email,
-        'email_verified', true,
-        'phone_verified', false
-      ),
-      'email',
-      null,
-      now(),
-      now()
-    );
+    raise notice 'Nenhum utilizador adminspark pré-existente encontrado. Crie o primeiro administrador com palavra-passe forte através do assistente inicial em /login.';
+    return;
   end if;
 
   insert into seguranca.perfis_utilizadores (

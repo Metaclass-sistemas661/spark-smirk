@@ -49,6 +49,8 @@ export class RelatoriosAvancadosModule {
     this.employeeFilter = 'all';
     this.deptFilter = 'all';
     this.projectFilter = 'all';
+    this.searchText = '';
+    this.showAdvancedFilters = false;
     this.pdfSections = {
       rh: true,
       cash: true,
@@ -335,7 +337,7 @@ export class RelatoriosAvancadosModule {
     const { month, currentProfile = null } = ctx;
     const can = ctx.can || (() => true);
     const canManageCash = can('op_obras', 'pagamentos') || can('rh_recibos', 'emitir');
-    const query = '';
+    const query = String(this.searchText || ctx?.search || '').trim().toLowerCase();
 
     const dataset = this._buildReportDataset(state, month, query);
     const { cashSummary, kpis } = dataset;
@@ -346,14 +348,21 @@ export class RelatoriosAvancadosModule {
     });
     const years = [...yearsSet].sort().reverse();
     const departments = [...new Set((state.employees || []).map((e) => e.department).filter(Boolean))].sort();
-    const isGlobalMode = this.periodMode === 'all' && this.employeeFilter === 'all' && this.deptFilter === 'all' && this.projectFilter === 'all' && this.flowFilter === 'all' && this.taxFilter === 'all';
+    const isGlobalMode = this.periodMode === 'all' && this.employeeFilter === 'all' && this.deptFilter === 'all' && this.projectFilter === 'all' && this.flowFilter === 'all' && this.taxFilter === 'all' && !query;
+    const activeSecondaryFilters = [
+      this.employeeFilter !== 'all',
+      this.deptFilter !== 'all',
+      this.projectFilter !== 'all',
+      this.flowFilter !== 'all',
+      this.taxFilter !== 'all',
+    ].filter(Boolean).length;
 
     container.innerHTML = `
       <div class="erp-dash-banner">
         <div>
           <div class="erp-dash-banner__title">Relatórios Avançados &amp; Caixa da Empresa</div>
           <div class="erp-dash-banner__sub">
-            Sincronizado 100% com as <strong>Carteiras Contratadas</strong>: todo o recebimento das obras entra no Caixa e todo o salário, vale e fatura abate automaticamente.
+            Sincronizado 100% com as <strong>Carteiras Contratadas</strong>: os recebimentos das obras entram em Caixa e os salários, vales e faturas abatem automaticamente.
           </div>
         </div>
         <div class="erp-dash-banner__actions" style="flex-wrap:wrap;">
@@ -371,7 +380,7 @@ export class RelatoriosAvancadosModule {
             ${ICONS.download}<span>Exportar CSV</span>
           </button>
           <button type="button" class="erp-btn erp-btn--primary" id="btnDownloadSparkPdf">
-            ${ICONS.receipt}<span>Baixar PDF Spark &amp; Smirk</span>
+            ${ICONS.receipt}<span>Descarregar PDF Spark &amp; Smirk</span>
           </button>
         </div>
       </div>
@@ -420,7 +429,7 @@ export class RelatoriosAvancadosModule {
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
             <h2 class="erp-panel__title">Filtros Inteligentes &amp; Sub-abas</h2>
-            <p class="erp-panel__desc">Mesmos dados do Dashboard e Carteiras Contratadas — alterne entre Carteira Completa, Mês de Referência ou Filtros Avançados.</p>
+            <p class="erp-panel__desc">Mesmos dados da Visão Geral e Carteiras Contratadas — alterne entre Carteira Completa, Mês de Referência ou Filtros Avançados.</p>
           </div>
           <div class="erp-subtabs">
             <button type="button" class="erp-subtab ${this.viewMode === 'overview' ? 'is-active' : ''}" data-rep-tab="overview">Resumo &amp; PDF</button>
@@ -434,14 +443,22 @@ export class RelatoriosAvancadosModule {
         </div>
 
         <div class="erp-panel__body">
-          <div class="erp-pill-switch" style="margin-bottom:14px;">
-            <button type="button" class="${this.periodMode === 'all' ? 'is-active' : ''}" data-rep-period-pill="all">Toda a Carteira &amp; Histórico</button>
-            <button type="button" class="${this.periodMode === 'month' ? 'is-active' : ''}" data-rep-period-pill="month">Mês: ${escapeHtml(formatMonthLabel(month))}</button>
-            <button type="button" class="${this.periodMode === 'year' ? 'is-active' : ''}" data-rep-period-pill="year">Ano: ${escapeHtml(this.yearFilter)}</button>
-            <button type="button" class="${this.periodMode === 'range' ? 'is-active' : ''}" data-rep-period-pill="range">Intervalo de Datas</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+            <div class="erp-pill-switch">
+              <button type="button" class="${this.periodMode === 'all' ? 'is-active' : ''}" data-rep-period-pill="all">Toda a Carteira &amp; Histórico</button>
+              <button type="button" class="${this.periodMode === 'month' ? 'is-active' : ''}" data-rep-period-pill="month">Mês: ${escapeHtml(formatMonthLabel(month))}</button>
+              <button type="button" class="${this.periodMode === 'year' ? 'is-active' : ''}" data-rep-period-pill="year">Ano: ${escapeHtml(this.yearFilter)}</button>
+              <button type="button" class="${this.periodMode === 'range' ? 'is-active' : ''}" data-rep-period-pill="range">Intervalo de Datas</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <input type="search" id="repLocalSearch" class="erp-rank-search" placeholder="Pesquisar descrição, colaborador, obra..." value="${escapeHtml(this.searchText)}">
+              <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" id="btnToggleRepFilters" aria-expanded="${this.showAdvancedFilters ? 'true' : 'false'}">
+                <span>${this.showAdvancedFilters ? 'Ocultar Filtros' : 'Filtros Avançados'}${activeSecondaryFilters > 0 ? ` (${activeSecondaryFilters})` : ''}</span>
+              </button>
+            </div>
           </div>
 
-          <div class="erp-form-grid erp-form-grid--3" style="margin-bottom:12px;">
+          <div class="erp-form-grid erp-form-grid--3" id="repAdvancedFiltersBox" style="margin-bottom:12px;" ${this.showAdvancedFilters || this.periodMode === 'range' || this.periodMode === 'year' ? '' : 'hidden'}>
             ${
               this.periodMode === 'range'
                 ? `<div class="erp-field">
@@ -462,7 +479,7 @@ export class RelatoriosAvancadosModule {
                   : ''
             }
 
-            <div class="erp-field">
+            <div class="erp-field" ${this.showAdvancedFilters ? '' : 'hidden'}>
               <label for="repEmpFilter">Colaborador</label>
               <select id="repEmpFilter">
                 <option value="all">Todos os Colaboradores</option>
@@ -470,7 +487,7 @@ export class RelatoriosAvancadosModule {
               </select>
             </div>
 
-            <div class="erp-field">
+            <div class="erp-field" ${this.showAdvancedFilters ? '' : 'hidden'}>
               <label for="repDeptFilter">Departamento</label>
               <select id="repDeptFilter">
                 <option value="all">Todos os Departamentos</option>
@@ -478,7 +495,7 @@ export class RelatoriosAvancadosModule {
               </select>
             </div>
 
-            <div class="erp-field">
+            <div class="erp-field" ${this.showAdvancedFilters ? '' : 'hidden'}>
               <label for="repProjFilter">Obra / Carteira Contratada</label>
               <select id="repProjFilter">
                 <option value="all">Todas as Obras</option>
@@ -486,7 +503,7 @@ export class RelatoriosAvancadosModule {
               </select>
             </div>
 
-            <div class="erp-field">
+            <div class="erp-field" ${this.showAdvancedFilters ? '' : 'hidden'}>
               <label for="repFlowFilter">Tipo de Fluxo / Origem</label>
               <select id="repFlowFilter">
                 <option value="all" ${this.flowFilter === 'all' ? 'selected' : ''}>Todos os Fluxos</option>
@@ -498,7 +515,7 @@ export class RelatoriosAvancadosModule {
               </select>
             </div>
 
-            <div class="erp-field">
+            <div class="erp-field" ${this.showAdvancedFilters ? '' : 'hidden'}>
               <label for="repTaxFilter">Regime Fiscal</label>
               <select id="repTaxFilter">
                 <option value="all" ${this.taxFilter === 'all' ? 'selected' : ''}>Todos os Regimes</option>
@@ -510,8 +527,8 @@ export class RelatoriosAvancadosModule {
           </div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-top:10px;border-top:1px dashed var(--erp-border);">
-            <span class="erp-cell-sub"><strong>Âmbito ativo:</strong> ${escapeHtml(this._getFilterSummaryText(state.employees || [], state.projects || [], month))}</span>
-            <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" id="btnClearReportFilters">Limpar Filtros</button>
+            <span class="erp-cell-sub"><strong>Âmbito ativo:</strong> ${escapeHtml(this._getFilterSummaryText(state.employees || [], state.projects || [], month))}${query ? ` · Pesquisa: "${escapeHtml(query)}"` : ''}</span>
+            <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" id="btnClearReportFilters" ${activeSecondaryFilters > 0 || this.periodMode !== 'all' || query ? '' : 'hidden'}>Limpar Filtros</button>
           </div>
         </div>
       </section>
@@ -542,6 +559,22 @@ export class RelatoriosAvancadosModule {
       });
     });
 
+    container.querySelector('#repLocalSearch')?.addEventListener('input', (e) => {
+      this.searchText = e.target.value;
+      const selStart = e.target.selectionStart;
+      store._commit();
+      const reopened = container.querySelector('#repLocalSearch');
+      if (reopened) {
+        reopened.focus();
+        if (typeof selStart === 'number') {
+          reopened.setSelectionRange(selStart, selStart);
+        }
+      }
+    });
+    container.querySelector('#btnToggleRepFilters')?.addEventListener('click', () => {
+      this.showAdvancedFilters = !this.showAdvancedFilters;
+      store._commit();
+    });
     container.querySelector('#repDateFrom')?.addEventListener('change', (e) => {
       this.dateFrom = e.target.value;
       store._commit();
@@ -583,6 +616,7 @@ export class RelatoriosAvancadosModule {
       this.employeeFilter = 'all';
       this.deptFilter = 'all';
       this.projectFilter = 'all';
+      this.searchText = '';
       store._commit();
     });
 
@@ -611,7 +645,7 @@ export class RelatoriosAvancadosModule {
             <p class="erp-panel__desc">Selecione as secções incluídas no PDF oficial para direção ou contabilidade.</p>
           </div>
           <button type="button" class="erp-btn erp-btn--primary erp-btn--sm" id="btnPdfFromBuilder">
-            ${ICONS.download}<span>Gerar &amp; Baixar PDF Agora</span>
+            ${ICONS.download}<span>Gerar &amp; Descarregar PDF Agora</span>
           </button>
         </div>
         <div class="erp-panel__body">

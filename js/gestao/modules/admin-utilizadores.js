@@ -195,7 +195,7 @@ export class AdminUtilizadoresModule {
         <header class="erp-panel__header">
           <div>
             <h2 class="erp-panel__title">Gestão de Utilizadores, Perfis e Permissões</h2>
-            <p class="erp-panel__subtitle">Crie acessos com senha provisória e defina exatamente o que cada colaborador pode ver, criar, editar ou excluir.</p>
+            <p class="erp-panel__subtitle">Crie acessos com palavra-passe provisória e defina exatamente o que cada colaborador pode ver, criar, editar ou eliminar.</p>
           </div>
 
           <div class="erp-filter-bar">
@@ -272,7 +272,7 @@ export class AdminUtilizadoresModule {
                                   <div>
                                     <div style="font-weight:700;color:var(--erp-heading);">
                                       ${escapeHtml(u.nome_completo)}
-                                      ${isSelf ? '<span class="erp-badge erp-badge--neutral" style="margin-left:4px;">Você</span>' : ''}
+                                      ${isSelf ? '<span class="erp-badge erp-badge--neutral" style="margin-left:4px;">Atual</span>' : ''}
                                     </div>
                                     <div style="font-size:12px;color:var(--erp-text-muted);">
                                       ${escapeHtml(

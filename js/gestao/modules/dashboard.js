@@ -251,7 +251,7 @@ export class DashboardModule {
                 <span class="erp-kpi-card__icon">${ICONS.euro}</span>
               </div>
               <div class="erp-kpi-card__value" style="color:${cashSummary.currentBalance < 0 ? 'var(--erp-danger)' : 'var(--erp-success)'};">${escapeHtml(formatCurrency(cashSummary.currentBalance))}</div>
-              <div class="erp-kpi-card__meta">${totalInvoicesCount} fatura(s) -${escapeHtml(formatCurrency(cashSummary.invoicesOutflow))} · RH -${escapeHtml(formatCurrency(cashSummary.salariesOutflow + cashSummary.advancesOutflow))}</div>
+              <div class="erp-kpi-card__meta">Recebido +${escapeHtml(formatCurrency(cashSummary.portfolioReceived + (cashSummary.manualInflows || 0)))} · Faturas -${escapeHtml(formatCurrency(cashSummary.invoicesOutflow))} · RH -${escapeHtml(formatCurrency(cashSummary.salariesOutflow + cashSummary.advancesOutflow))}${(cashSummary.otherOutflow || 0) > 0 ? ` · Manual -${escapeHtml(formatCurrency(cashSummary.otherOutflow))}` : ''}</div>
             </div>
 
             <div class="erp-kpi-card erp-kpi-card--interactive ${this.dashView === 'operations' ? 'is-focused' : ''}" data-dash-focus="operations" title="Focar Equipa, Assiduidade &amp; Cobranças">
@@ -439,8 +439,10 @@ export class DashboardModule {
           const dt = String(inv.invoiceDate || inv.createdAt || '');
           if (this.rankPeriod === 'month' && dt.slice(0, 7) !== month) return;
           const amt = Math.max(0, Number(inv.amount) || 0);
-          const invKey = normRef(inv.id);
-          if (invKey) seenInvIds.add(invKey);
+          [inv.id, inv.code, inv.dbId].forEach((refKey) => {
+            const k = normRef(refKey);
+            if (k) seenInvIds.add(k);
+          });
           outflows += amt;
           invoiceItems.push({
             label: `${inv.invoiceNumber ? `Fatura #${inv.invoiceNumber}` : 'Fatura de Obra'} · ${inv.supplier || 'Fornecedor'}`,
@@ -473,7 +475,7 @@ export class DashboardModule {
               });
             }
           } else if (m.originType === 'fatura_obra') {
-            const mKey = normRef(m.originId || m.id);
+            const mKey = normRef(m.originCode || m.originId || m.id);
             if (mKey && !seenInvIds.has(mKey)) {
               seenInvIds.add(mKey);
               outflows += amt;
@@ -533,8 +535,8 @@ export class DashboardModule {
       <section class="erp-panel">
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
-            <h2 class="erp-panel__title">Ranking de Lucro por Obra &amp; Peso na Carteira</h2>
-            <p class="erp-panel__desc">Apuramento financeiro em tempo real (${escapeHtml(periodTag)}): clique numa linha para expandir as faturas e recebimentos dessa obra.</p>
+            <h2 class="erp-panel__title">Resultado Direto por Obra &amp; Peso na Carteira</h2>
+            <p class="erp-panel__desc">Recebimentos de clientes menos faturas e despesas alocadas à obra (${escapeHtml(periodTag)}). Custos gerais de RH e overheads são apurados em Caixa Real. Clique numa linha para expandir.</p>
           </div>
           <div class="erp-rank-controls">
             <input type="search" id="dashRankSearch" class="erp-rank-search" placeholder="Filtrar obra ou cliente..." value="${escapeHtml(this.rankSearch)}" />
@@ -896,8 +898,9 @@ export class DashboardModule {
       centerVal = String(projectStats.length);
       centerLbl = 'Obras Totais';
     } else {
+      const isDark = document.documentElement.getAttribute('data-erp-theme') === 'dark';
       const catTotals = {
-        'Materiais': { color: '#0c1829', val: 0 },
+        'Materiais': { color: isDark ? '#60a5fa' : '#0c1829', val: 0 },
         'Mão de Obra': { color: '#e8650a', val: 0 },
         'Equipamentos': { color: '#d4a03c', val: 0 },
         'Subempreitada': { color: '#2563eb', val: 0 },
@@ -917,7 +920,7 @@ export class DashboardModule {
         color: info.color,
         value: info.val,
         display: formatCurrency(info.val),
-        route: 'op-andamento',
+        route: 'op-obras',
       }));
       centerVal = formatCurrency(grand);
       centerLbl = 'Base s/ IVA';
@@ -1157,12 +1160,12 @@ export class DashboardModule {
       grp.addEventListener('mousemove', (e) => {
         if (!tooltip) return;
         tooltip.innerHTML = `
-          <div style="font-weight:700;margin-bottom:4px;color:#ff8534;">${grp.dataset.tipTitle}</div>
-          <div>Orçamento Geral: <strong>${grp.dataset.tipContract}</strong></div>
-          <div>Faturas Materiais: <strong style="color:#fda4af;">${grp.dataset.tipSpent}</strong></div>
-          <div>Saldo Obra: <strong style="color:#4ade80;">${grp.dataset.tipRem}</strong></div>
-          <div style="margin-top:3px;opacity:0.8;">Cliente Pago: ${grp.dataset.tipPaid} · Aberto: ${grp.dataset.tipOpen}</div>
-          <div style="opacity:0.8;">Próx. Recebimento: ${grp.dataset.tipNext}</div>
+          <div style="font-weight:700;margin-bottom:4px;color:#ff8534;">${escapeHtml(grp.dataset.tipTitle)}</div>
+          <div>Orçamento Geral: <strong>${escapeHtml(grp.dataset.tipContract)}</strong></div>
+          <div>Faturas Materiais: <strong style="color:#fda4af;">${escapeHtml(grp.dataset.tipSpent)}</strong></div>
+          <div>Saldo Obra: <strong style="color:#4ade80;">${escapeHtml(grp.dataset.tipRem)}</strong></div>
+          <div style="margin-top:3px;opacity:0.8;">Cliente Pago: ${escapeHtml(grp.dataset.tipPaid)} · Aberto: ${escapeHtml(grp.dataset.tipOpen)}</div>
+          <div style="opacity:0.8;">Próx. Recebimento: ${escapeHtml(grp.dataset.tipNext)}</div>
         `;
         tooltip.style.left = `${Math.min(window.innerWidth - 230, e.clientX + 14)}px`;
         tooltip.style.top = `${Math.max(12, e.clientY - 24)}px`;

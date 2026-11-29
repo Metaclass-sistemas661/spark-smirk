@@ -27,8 +27,19 @@ yarn-error.log*
 
 # Environment
 .env
+.env.*
 .env.local
 .env.*.local
+!.env.example
+
+# Keys & Credentials
+*firebase-adminsdk*.json
+*serviceAccount*.json
+*service-account*.json
+*.pem
+*.key
+.runtimeconfig.json
+functions/.runtimeconfig.json
 
 # Cache
 .cache/

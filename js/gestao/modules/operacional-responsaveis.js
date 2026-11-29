@@ -12,7 +12,15 @@ import {
   isValidNIF,
   todayISO,
 } from '../core/formatters.js';
-import { ICONS, openModal, closeModal, confirmAction, showToast } from '../core/ui.js';
+import {
+  ICONS,
+  openModal,
+  closeModal,
+  confirmAction,
+  showToast,
+  previewStoredDocument,
+  downloadStoredDocument,
+} from '../core/ui.js';
 
 const PROFESSIONAL_TITLES = [
   'Engenheiro Civil (Diretor de Obra)',
@@ -263,7 +271,7 @@ export class OperacionalResponsaveisModule {
 
         ${
           filtered.length === 0
-            ? `<div class="erp-empty">${ICONS.users}<div class="erp-empty__title">Nenhum responsável técnico registado</div><p>Cadastre os engenheiros, encarregados e técnicos habilitados (DGEG, trabalho em altura, segurança, construção civil) para associá-los às obras.</p></div>`
+            ? `<div class="erp-empty">${ICONS.users}<div class="erp-empty__title">Nenhum responsável técnico registado</div><p>Registe os engenheiros, encarregados e técnicos habilitados (DGEG, trabalho em altura, segurança, construção civil) para associá-los às obras.</p></div>`
             : `
           <div class="erp-table-wrap">
             <table class="erp-table erp-tech-table">
@@ -335,7 +343,7 @@ export class OperacionalResponsaveisModule {
                           <button type="button" class="erp-icon-btn" title="Ver Todas as Especialidades &amp; Certificados PDF" data-tech-view="${escapeHtml(m.id)}">${ICONS.eye}</button>
                           ${canManage ? `<button type="button" class="erp-icon-btn" title="Anexar Certificado PDF" data-tech-cert="${escapeHtml(m.id)}">${ICONS.paperclip}</button>` : ''}
                           ${canManage ? `<button type="button" class="erp-icon-btn" title="Editar Responsável Técnico" data-tech-edit="${escapeHtml(m.id)}">${ICONS.edit}</button>` : ''}
-                          ${canDelete ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Excluir Responsável Técnico" data-tech-del="${escapeHtml(m.id)}">${ICONS.trash}</button>` : ''}
+                          ${canDelete ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Eliminar Responsável Técnico" data-tech-del="${escapeHtml(m.id)}">${ICONS.trash}</button>` : ''}
                         </div>
                       </td>
                     </tr>`;
@@ -746,14 +754,20 @@ export class OperacionalResponsaveisModule {
 
     const bodyHtml = `
       <form id="techManagerForm">
-        <div class="erp-form-section">
+        <div class="erp-detail-tabs" role="tablist" style="margin-bottom:16px;">
+          <button type="button" class="erp-detail-tab is-active" role="tab" aria-selected="true" data-mgr-tab="identificacao">1. Identificação</button>
+          <button type="button" class="erp-detail-tab" role="tab" aria-selected="false" data-mgr-tab="especialidades">2. Especialidades (${selectedSpecs.size})</button>
+          <button type="button" class="erp-detail-tab" role="tab" aria-selected="false" data-mgr-tab="certificados">3. Certificados PDF (${formCerts.length})</button>
+        </div>
+
+        <div class="erp-form-section" data-mgr-panel="identificacao">
           <div class="erp-form-section__title">1. Identificação &amp; Qualificação Profissional</div>
           <div class="erp-form-grid erp-form-grid--3">
             <div class="erp-field">
               <label for="mgrCode">Código Interno *</label>
               <input type="text" id="mgrCode" required value="${escapeHtml(mgr.code)}" ${isEdit ? 'readonly' : ''}>
             </div>
-            <div class="erp-field" style="grid-column:span 2;">
+            <div class="erp-field erp-form-span-2">
               <label for="mgrName">Nome Completo *</label>
               <input type="text" id="mgrName" required value="${escapeHtml(mgr.name)}" placeholder="Ex.: Eng. João Manuel Ferreira">
             </div>
@@ -806,7 +820,7 @@ export class OperacionalResponsaveisModule {
           </div>
         </div>
 
-        <div class="erp-form-section">
+        <div class="erp-form-section" data-mgr-panel="especialidades" hidden>
           <div class="erp-form-section__title">2. Especialidades &amp; Habilitações (Construção Civil, Elétrica, Trabalho em Altura &amp; Segurança)</div>
           <div class="erp-perm-matrix">
             ${SPECIALTY_GROUPS.map(
@@ -835,11 +849,11 @@ export class OperacionalResponsaveisModule {
           </div>
         </div>
 
-        <div class="erp-form-section">
+        <div class="erp-form-section" data-mgr-panel="certificados" hidden>
           <div class="erp-form-section__title">3. Certificados &amp; Habilitações em PDF</div>
           <div class="erp-inline-invoice-box">
             <div class="erp-form-grid erp-form-grid--3">
-              <div class="erp-field" style="grid-column:span 2;">
+              <div class="erp-field erp-form-span-2">
                 <label for="formCertType">Tipo de Certificado *</label>
                 <select id="formCertType">
                   ${CERTIFICATE_CATALOG.map((c) => `<option value="${escapeHtml(c.label)}" data-cat="${escapeHtml(c.category)}">${escapeHtml(c.label)}</option>`).join('')}
@@ -863,7 +877,7 @@ export class OperacionalResponsaveisModule {
                 <input type="date" id="formCertExpiry">
               </div>
 
-              <div class="erp-field" style="grid-column:span 2;">
+              <div class="erp-field erp-form-span-2">
                 <label for="formCertFile">Anexar Certificado PDF / Imagem (até 10 MB)</label>
                 <input type="file" id="formCertFile" accept=".pdf,image/*">
               </div>
@@ -881,7 +895,7 @@ export class OperacionalResponsaveisModule {
     `;
 
     openModal({
-      title: isEdit ? `Editar Responsável Técnico — ${mgr.name}` : 'Cadastrar Responsável Técnico',
+      title: isEdit ? `Editar Responsável Técnico — ${mgr.name}` : 'Registar Responsável Técnico',
       subtitle: 'Construção Civil, Instalações Elétricas, Trabalho em Altura e Segurança em Portugal',
       size: 'wide',
       bodyHtml,
@@ -890,6 +904,20 @@ export class OperacionalResponsaveisModule {
         <button type="submit" form="techManagerForm" class="erp-btn erp-btn--primary" id="btnSubmitTechMgr">${isEdit ? 'Guardar Alterações' : 'Registar Responsável Técnico'}</button>
       `,
       onMount: (modal) => {
+        modal.querySelectorAll('[data-mgr-tab]').forEach((tabBtn) => {
+          tabBtn.addEventListener('click', () => {
+            const target = tabBtn.dataset.mgrTab;
+            modal.querySelectorAll('[data-mgr-tab]').forEach((b) => {
+              const active = b.dataset.mgrTab === target;
+              b.classList.toggle('is-active', active);
+              b.setAttribute('aria-selected', active ? 'true' : 'false');
+            });
+            modal.querySelectorAll('[data-mgr-panel]').forEach((p) => {
+              p.hidden = p.dataset.mgrPanel !== target;
+            });
+          });
+        });
+
         const certsListEl = modal.querySelector('#formCertsList');
         const certFileInput = modal.querySelector('#formCertFile');
         const certFileLabel = modal.querySelector('#formCertFileLabel');
@@ -1088,39 +1116,20 @@ export class OperacionalResponsaveisModule {
   }
 
   async _previewCertificateById(certId) {
-    const record = await getTechnicalCertificateFile(certId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const isPdf = (record.type || '').includes('pdf') || record.name.toLowerCase().endsWith('.pdf');
-
-    openModal({
-      title: `Certificado Técnico — ${record.name}`,
-      subtitle: `${Math.max(1, Math.round(record.size / 1024))} KB`,
-      size: 'wide',
-      bodyHtml: isPdf
-        ? `<iframe class="erp-attachment-preview" src="${url}" title="Pré-visualização do certificado"></iframe>`
-        : `<img class="erp-attachment-img" src="${url}" alt="Certificado técnico">`,
-      footerHtml: `
-        <button type="button" class="erp-btn erp-btn--outline" data-modal-close>Fechar</button>
-        <a href="${url}" download="${escapeHtml(record.name)}" class="erp-btn erp-btn--primary">${ICONS.download}<span>Descarregar PDF</span></a>
-      `,
+    await previewStoredDocument({
+      fetchFile: getTechnicalCertificateFile,
+      id: certId,
+      titlePrefix: 'Certificado Técnico',
+      fallbackError: 'Não foi possível carregar o certificado técnico.',
     });
   }
 
   async _downloadCertificateById(certId) {
-    const record = await getTechnicalCertificateFile(certId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = record.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    await downloadStoredDocument({
+      fetchFile: getTechnicalCertificateFile,
+      id: certId,
+      fallbackName: `certificado-${certId}.pdf`,
+      fallbackError: 'Não foi possível descarregar o certificado técnico.',
+    });
   }
 }

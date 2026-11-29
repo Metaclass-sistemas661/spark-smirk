@@ -48,7 +48,12 @@
   background: var(--erp-danger);
 }
 
-.erp-kpi-card__head {
+.erp-kpi-card--info::after {
+  background: var(--erp-info);
+}
+
+.erp-kpi-card__head,
+.erp-kpi-card__top {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -73,17 +78,20 @@
   color: var(--erp-heading);
 }
 
-.erp-kpi-card--primary .erp-kpi-card__icon {
+.erp-kpi-card--primary .erp-kpi-card__icon,
+.erp-kpi-card__icon--orange {
   background: var(--erp-primary-soft);
-  color: var(--erp-primary);
+  color: var(--erp-accent-dark);
 }
 
-.erp-kpi-card--success .erp-kpi-card__icon {
+.erp-kpi-card--success .erp-kpi-card__icon,
+.erp-kpi-card__icon--green {
   background: var(--erp-success-soft);
   color: var(--erp-success);
 }
 
-.erp-kpi-card--warning .erp-kpi-card__icon {
+.erp-kpi-card--warning .erp-kpi-card__icon,
+.erp-kpi-card__icon--amber {
   background: var(--erp-warning-soft);
   color: var(--erp-warning);
 }
@@ -91,6 +99,12 @@
 .erp-kpi-card--danger .erp-kpi-card__icon {
   background: var(--erp-danger-soft);
   color: var(--erp-danger);
+}
+
+.erp-kpi-card--info .erp-kpi-card__icon,
+.erp-kpi-card__icon--navy {
+  background: var(--erp-info-soft);
+  color: var(--erp-info);
 }
 
 .erp-kpi-card__icon svg {
@@ -106,7 +120,8 @@
   letter-spacing: -0.02em;
 }
 
-.erp-kpi-card__meta {
+.erp-kpi-card__meta,
+.erp-kpi-card__sub {
   font-size: 12px;
   color: var(--erp-text-secondary);
 }
@@ -145,7 +160,8 @@
   color: var(--erp-heading);
 }
 
-.erp-panel__desc {
+.erp-panel__desc,
+.erp-panel__subtitle {
   font-size: 12.5px;
   color: var(--erp-text-muted);
 }
@@ -203,7 +219,7 @@
 .erp-subtab__badge {
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   background: var(--erp-bg);
   color: var(--erp-text-secondary);
 }
@@ -238,13 +254,13 @@
 }
 
 .erp-btn--primary {
-  background: linear-gradient(135deg, var(--erp-primary), var(--erp-primary-hover));
+  background: linear-gradient(135deg, #d85600, #b34700);
   color: #fff;
-  box-shadow: 0 4px 12px rgba(232, 101, 10, 0.28);
+  box-shadow: 0 4px 12px rgba(216, 86, 0, 0.28);
 }
 
 .erp-btn--primary:hover {
-  box-shadow: 0 6px 18px rgba(232, 101, 10, 0.38);
+  box-shadow: 0 6px 18px rgba(216, 86, 0, 0.38);
 }
 
 .erp-btn--secondary {
@@ -277,6 +293,29 @@
 .erp-btn--outline:hover {
   border-color: var(--erp-heading);
   background: var(--erp-surface-alt);
+}
+
+.erp-btn--ghost {
+  background: transparent;
+  color: var(--erp-text-secondary);
+  border: 1px solid transparent;
+}
+
+.erp-btn--ghost:hover {
+  background: var(--erp-surface-alt);
+  color: var(--erp-heading);
+  border-color: var(--erp-border);
+}
+
+.erp-btn--warning {
+  background: var(--erp-warning-soft);
+  color: #92400e;
+  border: 1px solid rgba(217, 119, 6, 0.28);
+}
+
+.erp-btn--warning:hover {
+  background: var(--erp-warning);
+  color: #fff;
 }
 
 .erp-btn--danger {
@@ -348,7 +387,7 @@
   top: 0;
   z-index: 2;
   padding: 12px 16px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -397,7 +436,7 @@
   gap: 5px;
   padding: 4px 10px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -430,9 +469,32 @@
   color: var(--erp-info);
 }
 
+.erp-badge--primary,
+.erp-badge--orange {
+  background: var(--erp-primary-soft);
+  color: var(--erp-accent-dark);
+}
+
 .erp-badge--neutral {
   background: var(--erp-bg);
   color: var(--erp-text-secondary);
+}
+
+:root[data-erp-theme='dark'] .erp-badge--success {
+  color: #6ee7b7;
+}
+
+:root[data-erp-theme='dark'] .erp-badge--warning {
+  color: #fcd34d;
+}
+
+:root[data-erp-theme='dark'] .erp-badge--danger {
+  color: #fca5a5;
+}
+
+:root[data-erp-theme='dark'] .erp-badge--primary,
+:root[data-erp-theme='dark'] .erp-badge--orange {
+  color: #fdba74;
 }
 
 /* ── Progress Bar ── */
@@ -691,8 +753,30 @@
 }
 
 .erp-field__hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--erp-text-muted);
+}
+
+.erp-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.erp-form-span-2 {
+  grid-column: span 2;
+}
+
+.erp-confirm-overlay {
+  z-index: 1200;
+}
+
+.erp-confirm-msg {
+  font-size: 13.5px;
+  color: var(--erp-text-secondary);
+  line-height: 1.6;
 }
 
 /* ── Toast Notifications ── */
@@ -750,6 +834,13 @@
   font-weight: 700;
   color: var(--erp-heading);
   margin-bottom: 4px;
+}
+
+.erp-empty__desc {
+  font-size: 13px;
+  color: var(--erp-text-muted);
+  max-width: 440px;
+  margin: 4px auto 0;
 }
 
 /* ── Arquitetura Unificada: Caixa Única de Ponta a Ponta no Workspace ── */
@@ -841,6 +932,10 @@
   .erp-form-grid,
   .erp-form-grid--3 {
     grid-template-columns: 1fr;
+  }
+
+  .erp-form-span-2 {
+    grid-column: 1 / -1;
   }
 
   .erp-modal {

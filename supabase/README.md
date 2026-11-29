@@ -13,7 +13,8 @@ Os scripts SQL estão separados por **schemas PostgreSQL distintos** e organizad
 - [`02-registos-auditoria.sql`](./01-seguranca/02-registos-auditoria.sql) — Tabela `seguranca.registos_auditoria` (histórico de alterações e acessos).
 - [`03-permissoes-e-senha-provisoria.sql`](./01-seguranca/03-permissoes-e-senha-provisoria.sql) — Migração incremental para atualizar `perfis_utilizadores` sem apagar dados existentes.
 - [`04-recuperacao-palavra-passe.sql`](./01-seguranca/04-recuperacao-palavra-passe.sql) — Tabela `seguranca.recuperacao_senhas`, rate limit na base de dados e RPCs seguras para recuperação e redefinição de palavra-passe.
-- [`05-conta-configuracoes-e-adminspark.sql`](./01-seguranca/05-conta-configuracoes-e-adminspark.sql) — Dados cadastrais próprios (`username`, `nif`, `morada`, `email_recuperacao`), login por utilizador e criação direta do administrador `adminspark`.
+- [`05-conta-configuracoes-e-adminspark.sql`](./01-seguranca/05-conta-configuracoes-e-adminspark.sql) — Dados cadastrais próprios (`username`, `nif`, `morada`, `email_recuperacao`) e promoção segura de perfil administrador existente (sem credenciais padrão no repositório).
+- [`06-hardening-rls-e-auditoria.sql`](./01-seguranca/06-hardening-rls-e-auditoria.sql) — Endurecimento de produção: revogação de DML direto em perfis/auditoria, alinhamento RLS por ação granular (adicionais FAT, adiantamentos, caixa manual e valores de obras) e bloqueio exclusivo a `service_role` em todas as RPCs `public.spark_*`.
 - [`email-template-recuperacao.html`](./01-seguranca/email-template-recuperacao.html) — Modelo HTML corporativo personalizado Spark & Smirk para emails de recuperação.
 
 ### `02-recursos-humanos/` — Schema `rh`
@@ -60,9 +61,9 @@ Execute exatamente pela numeração das pastas e ficheiros:
 19. `02-recursos-humanos/08-candidaturas-recrutamento.sql`
 20. `02-recursos-humanos/09-pagamento-por-fora-ss.sql`
 21. `02-recursos-humanos/10-duodecimos-profissionais.sql`
+22. `01-seguranca/06-hardening-rls-e-auditoria.sql` (hardening de produção — obrigatório!)
 
-## Expor os Schemas na API do Supabase
+## Segurança dos Schemas na Data API (Recomendação de Produção)
 
-Como as tabelas estão organizadas fora de `public` (nos schemas `seguranca`, `rh` e `operacional`), no painel do Supabase vá a:
-**Project Settings → Data API (ou API) → Exposed schemas** e adicione:
-`public, seguranca, rh, operacional`
+Como todas as operações ERP comunicam através da API segura nas Cloud Functions (`service_role`), no painel do Supabase vá a:
+**Project Settings → Data API (ou API) → Exposed schemas** e mantenha **apenas `public`** exposto (remova `seguranca`, `rh` e `operacional` de Exposed schemas para reduzir a superfície de ataque direta no cliente).

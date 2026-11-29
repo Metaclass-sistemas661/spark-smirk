@@ -409,11 +409,11 @@ class ErpStore {
     this.state.payslips = this.state.payslips.filter((p) => p.employeeId !== id);
     this.state.attachedReceipts = (this.state.attachedReceipts || []).filter((r) => r.employeeId !== id);
     this._notify();
-    this._syncMutation(
+    return this._syncMutation(
       `/api/erp/employees/${encodeURIComponent(id)}`,
       'DELETE',
       null,
-      'Erro ao remover funcionário na base de dados.'
+      'Erro ao eliminar funcionário na base de dados.'
     );
   }
 
@@ -590,7 +590,7 @@ class ErpStore {
     this.state.employeeAdvances = (this.state.employeeAdvances || []).filter((a) => a.id !== id);
     this._syncLocalCashOrigin('adiantamento', id, null);
     this._notify();
-    this._syncMutation(
+    return this._syncMutation(
       `/api/erp/employee-advances/${encodeURIComponent(id)}`,
       'DELETE',
       null,
@@ -870,11 +870,11 @@ class ErpStore {
       (ctr) => ctr.projectId !== id && ctr.projectId !== code
     );
     this._notify();
-    this._syncMutation(
+    return this._syncMutation(
       `/api/erp/projects/${encodeURIComponent(code)}`,
       'DELETE',
       null,
-      'Erro ao excluir obra na base de dados.'
+      'Erro ao eliminar obra na base de dados.'
     );
   }
 
@@ -919,7 +919,7 @@ class ErpStore {
     this.state.projectInvoices = (this.state.projectInvoices || []).filter((inv) => inv.id !== id);
     this._syncLocalCashOrigin('fatura_obra', id, null);
     this._notify();
-    this._syncMutation(
+    return this._syncMutation(
       `/api/erp/project-invoices/${encodeURIComponent(id)}`,
       'DELETE',
       null,
@@ -955,7 +955,7 @@ class ErpStore {
   deleteProjectContract(id) {
     this.state.projectContracts = (this.state.projectContracts || []).filter((c) => c.id !== id);
     this._notify();
-    this._syncMutation(
+    return this._syncMutation(
       `/api/erp/project-contracts/${encodeURIComponent(id)}`,
       'DELETE',
       null,
@@ -1001,7 +1001,7 @@ class ErpStore {
       (c) => c.managerId !== id && c.managerId !== code
     );
     this._notify();
-    this._syncMutation(
+    return this._syncMutation(
       `/api/erp/technical-managers/${encodeURIComponent(code)}`,
       'DELETE',
       null,
@@ -1036,7 +1036,7 @@ class ErpStore {
   deleteTechnicalCertificate(id) {
     this.state.technicalCertificates = (this.state.technicalCertificates || []).filter((c) => c.id !== id);
     this._notify();
-    this._syncMutation(
+    return this._syncMutation(
       `/api/erp/technical-certificates/${encodeURIComponent(id)}`,
       'DELETE',
       null,

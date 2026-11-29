@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => {
     root: '.',
     base: '/',
     publicDir: 'public',
-    envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
+    envPrefix: ['VITE_'],
 
     // ═══════════════════════════════════════════════════════════
     // DEV SERVER

@@ -11,7 +11,7 @@
     "lint:css": "stylelint \"css/**/*.css\" --fix",
     "lint:js": "eslint js/**/*.js --fix",
     "lint": "npm run lint:css && npm run lint:js",
-    "lint:ci": "stylelint \"css/login/**/*.css\" \"css/gestao/**/*.css\" && eslint \"js/**/*.js\" && node -c functions/index.js",
+    "lint:ci": "stylelint \"css/login/**/*.css\" \"css/gestao/**/*.css\" && eslint \"js/**/*.js\" && node -c functions/index.js && node -c functions/security-helpers.js",
     "format": "prettier --write \"**/*.{html,css,js,json,md}\"",
     "clean": "rimraf dist",
     "build:prod": "npm run clean && npm run lint && vite build",

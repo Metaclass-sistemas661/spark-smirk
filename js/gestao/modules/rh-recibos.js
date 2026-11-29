@@ -23,7 +23,15 @@ import {
   parseCurrencyInput,
   todayISO,
 } from '../core/formatters.js';
-import { ICONS, openModal, closeModal, confirmAction, showToast } from '../core/ui.js';
+import {
+  ICONS,
+  openModal,
+  closeModal,
+  confirmAction,
+  showToast,
+  previewStoredDocument,
+  downloadStoredDocument,
+} from '../core/ui.js';
 
 const MONTHS_PT = [
   'Janeiro',
@@ -338,7 +346,7 @@ export class RhRecibosModule {
                       <div class="erp-row-actions">
                         <button type="button" class="erp-icon-btn" title="Ver Lista do Ano deste Funcionário" data-go-annual="${escapeHtml(p.employeeId)}" data-go-year="${escapeHtml(String(p.month).slice(0, 4))}">${ICONS.calendar}</button>
                         ${!this._can || this._can('rh_recibos', 'emitir') ? `<button type="button" class="erp-icon-btn" title="Editar Vencimento" data-edit-pay="${escapeHtml(p.id)}">${ICONS.edit}</button>` : ''}
-                        ${!this._can || this._can('rh_recibos', 'excluir') ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Excluir Vencimento" data-del-pay="${escapeHtml(p.id)}">${ICONS.trash}</button>` : ''}
+                        ${!this._can || this._can('rh_recibos', 'excluir') ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Eliminar Vencimento" data-del-pay="${escapeHtml(p.id)}">${ICONS.trash}</button>` : ''}
                       </div>
                     </td>
                   </tr>`;
@@ -533,7 +541,7 @@ export class RhRecibosModule {
         const pay = store.getState().payslips.find((x) => x.id === btn.dataset.delPay);
         if (!pay) return;
         confirmAction({
-          title: 'Excluir Vencimento',
+          title: 'Eliminar Vencimento',
           message: `Tem a certeza de que pretende eliminar o registo ${pay.id}?`,
           onConfirm: async () => {
             const res = await store.deletePayslip(pay.id);
@@ -729,44 +737,21 @@ export class RhRecibosModule {
   }
 
   async _previewAttachmentById(fileId) {
-    const record = await getAttachmentFile(fileId);
-    if (!record) {
-      showToast('Ficheiro anexo não encontrado neste navegador.', 'danger');
-      return;
-    }
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const isPdf = (record.type || '').includes('pdf') || record.name.toLowerCase().endsWith('.pdf');
-
-    openModal({
-      title: `Recibo Anexado — ${record.name}`,
-      subtitle: `${Math.round(record.size / 1024)} KB`,
-      size: 'wide',
-      bodyHtml: isPdf
-        ? `<iframe class="erp-attachment-preview" src="${url}" title="Pré-visualização do recibo"></iframe>`
-        : `<img class="erp-attachment-img" src="${url}" alt="Comprovativo de recibo">`,
-      footerHtml: `
-        <button type="button" class="erp-btn erp-btn--outline" data-modal-close>Fechar</button>
-        <a href="${url}" download="${escapeHtml(record.name)}" class="erp-btn erp-btn--primary">${ICONS.download}<span>Descarregar</span></a>
-      `,
+    await previewStoredDocument({
+      fetchFile: getAttachmentFile,
+      id: fileId,
+      titlePrefix: 'Recibo Anexado',
+      fallbackError: 'Ficheiro anexo indisponível.',
     });
   }
 
   async _downloadAttachmentById(fileId) {
-    const record = await getAttachmentFile(fileId);
-    if (!record) {
-      showToast('Ficheiro anexo indisponível.', 'danger');
-      return;
-    }
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = record.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    await downloadStoredDocument({
+      fetchFile: getAttachmentFile,
+      id: fileId,
+      fallbackName: `recibo-${fileId}.pdf`,
+      fallbackError: 'Ficheiro anexo indisponível.',
+    });
   }
 
   _countWorkedDays(empId, yearMonth) {
@@ -903,23 +888,23 @@ export class RhRecibosModule {
           <div class="erp-summary-box" style="margin-top:14px;">
             <div>
               <div class="erp-summary-item__label">Ilíquido Recibo</div>
-              <div class="erp-summary-item__val" id="sumGross">€0,00</div>
+              <div class="erp-summary-item__val" id="sumGross">€ 0,00</div>
             </div>
             <div>
               <div class="erp-summary-item__label">Descontos Recibo</div>
-              <div class="erp-summary-item__val erp-summary-item__val--danger" id="sumDed">€0,00</div>
+              <div class="erp-summary-item__val erp-summary-item__val--danger" id="sumDed">€ 0,00</div>
             </div>
             <div>
               <div class="erp-summary-item__label">+ Por Fora SS</div>
-              <div class="erp-summary-item__val" id="sumOffPayroll" style="color:var(--erp-accent-dark);">€0,00</div>
+              <div class="erp-summary-item__val" id="sumOffPayroll" style="color:var(--erp-accent-dark);">€ 0,00</div>
             </div>
             <div>
               <div class="erp-summary-item__label">TSU Entidade (23,75%)</div>
-              <div class="erp-summary-item__val" id="sumTsu">€0,00</div>
+              <div class="erp-summary-item__val" id="sumTsu">€ 0,00</div>
             </div>
             <div>
               <div class="erp-summary-item__label">Total Final a Receber</div>
-              <div class="erp-summary-item__val erp-summary-item__val--success" id="sumNet">€0,00</div>
+              <div class="erp-summary-item__val erp-summary-item__val--success" id="sumNet">€ 0,00</div>
             </div>
           </div>
         </div>

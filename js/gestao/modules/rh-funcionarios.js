@@ -23,7 +23,15 @@ import {
   todayISO,
   downloadCSV,
 } from '../core/formatters.js';
-import { ICONS, openModal, closeModal, confirmAction, showToast } from '../core/ui.js';
+import {
+  ICONS,
+  openModal,
+  closeModal,
+  confirmAction,
+  showToast,
+  previewStoredDocument,
+  downloadStoredDocument,
+} from '../core/ui.js';
 
 function isSaturdayISO(dateISO) {
   const parts = String(dateISO || '').split('-').map(Number);
@@ -446,7 +454,7 @@ export class RhFuncionariosModule {
                         <button type="button" class="erp-icon-btn" title="Contratos de Trabalho (PDF)" data-emp-contracts="${escapeHtml(emp.id)}">${ICONS.paperclip}</button>
                         <button type="button" class="erp-icon-btn" title="Calendário Mensal" data-emp-calendar="${escapeHtml(emp.id)}">${ICONS.calendar}</button>
                         ${!this._can || this._can('rh_funcionarios', 'editar') ? `<button type="button" class="erp-icon-btn" title="Editar Funcionário" data-emp-edit="${escapeHtml(emp.id)}">${ICONS.edit}</button>` : ''}
-                        ${!this._can || this._can('rh_funcionarios', 'excluir') ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Excluir Funcionário" data-emp-delete="${escapeHtml(emp.id)}">${ICONS.trash}</button>` : ''}
+                        ${!this._can || this._can('rh_funcionarios', 'excluir') ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" title="Eliminar Funcionário" data-emp-delete="${escapeHtml(emp.id)}">${ICONS.trash}</button>` : ''}
                       </div>
                     </td>
                   </tr>`;
@@ -491,11 +499,13 @@ export class RhFuncionariosModule {
         const emp = store.getState().employees.find((x) => x.id === btn.dataset.empDelete);
         if (!emp) return;
         confirmAction({
-          title: 'Excluir Funcionário',
+          title: 'Eliminar Funcionário',
           message: `Tem a certeza de que pretende eliminar "${emp.name}"? Os registos de assiduidade e recibos associados também serão removidos.`,
-          onConfirm: () => {
-            store.deleteEmployee(emp.id);
-            showToast(`Funcionário ${emp.name} removido.`, 'success');
+          onConfirm: async () => {
+            const res = await store.deleteEmployee(emp.id);
+            if (res !== null) {
+              showToast(`Funcionário ${emp.name} removido.`, 'success');
+            }
           },
         });
       });
@@ -641,6 +651,22 @@ export class RhFuncionariosModule {
             dateISO: this.selectedDate,
             hours: hrs,
             note: noteInput ? noteInput.value : '',
+          });
+          return;
+        }
+
+        if (code === '' && emp) {
+          const existingAtt = (store.getState().attendance[empId] || {})[this.selectedDate];
+          if (!existingAtt || !existingAtt.status) return;
+          confirmAction({
+            title: 'Limpar Marcação',
+            message: `Pretende limpar a marcação de "${emp.name}" no dia ${formatDatePT(this.selectedDate)}?`,
+            confirmLabel: 'Limpar Registo',
+            confirmVariant: 'warning',
+            onConfirm: async () => {
+              await store.setAttendance(empId, this.selectedDate, '', noteInput ? noteInput.value : '', hrs, 0, 'por_fora');
+              showToast(`Marcação removida (${emp.name}).`, 'info');
+            },
           });
           return;
         }
@@ -1234,40 +1260,21 @@ export class RhFuncionariosModule {
   }
 
   async _previewEmployeeContractById(contractId) {
-    const record = await getEmployeeContractFile(contractId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const isPdf = (record.type || '').includes('pdf') || record.name.toLowerCase().endsWith('.pdf');
-
-    openModal({
-      title: `Contrato de Trabalho — ${record.name}`,
-      subtitle: `${Math.max(1, Math.round(record.size / 1024))} KB`,
-      size: 'wide',
-      bodyHtml: isPdf
-        ? `<iframe class="erp-attachment-preview" src="${url}" title="Pré-visualização do contrato"></iframe>`
-        : `<img class="erp-attachment-img" src="${url}" alt="Contrato do funcionário">`,
-      footerHtml: `
-        <button type="button" class="erp-btn erp-btn--outline" data-modal-close>Fechar</button>
-        <a href="${url}" download="${escapeHtml(record.name)}" class="erp-btn erp-btn--primary">${ICONS.download}<span>Descarregar PDF</span></a>
-      `,
+    await previewStoredDocument({
+      fetchFile: getEmployeeContractFile,
+      id: contractId,
+      titlePrefix: 'Contrato de Trabalho',
+      fallbackError: 'Não foi possível carregar o contrato selecionado.',
     });
   }
 
   async _downloadEmployeeContractById(contractId) {
-    const record = await getEmployeeContractFile(contractId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = record.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    await downloadStoredDocument({
+      fetchFile: getEmployeeContractFile,
+      id: contractId,
+      fallbackName: `contrato-${contractId}.pdf`,
+      fallbackError: 'Não foi possível descarregar o contrato selecionado.',
+    });
   }
 
   _openEmployeeMedicalModal(empId) {
@@ -1545,40 +1552,21 @@ export class RhFuncionariosModule {
   }
 
   async _previewEmployeeMedicalExamById(examId) {
-    const record = await getEmployeeMedicalExamFile(examId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const isPdf = (record.type || '').includes('pdf') || record.name.toLowerCase().endsWith('.pdf');
-
-    openModal({
-      title: `Ficha de Aptidão (FAT) — ${record.name}`,
-      subtitle: `${Math.max(1, Math.round(record.size / 1024))} KB`,
-      size: 'wide',
-      bodyHtml: isPdf
-        ? `<iframe class="erp-attachment-preview" src="${url}" title="Pré-visualização FAT"></iframe>`
-        : `<img class="erp-attachment-img" src="${url}" alt="Ficha de Aptidão para o Trabalho">`,
-      footerHtml: `
-        <button type="button" class="erp-btn erp-btn--outline" data-modal-close>Fechar</button>
-        <a href="${url}" download="${escapeHtml(record.name)}" class="erp-btn erp-btn--primary">${ICONS.download}<span>Descarregar FAT</span></a>
-      `,
+    await previewStoredDocument({
+      fetchFile: getEmployeeMedicalExamFile,
+      id: examId,
+      titlePrefix: 'Ficha de Aptidão (FAT)',
+      fallbackError: 'Não foi possível carregar a Ficha de Aptidão (FAT).',
     });
   }
 
   async _downloadEmployeeMedicalExamById(examId) {
-    const record = await getEmployeeMedicalExamFile(examId);
-    if (!record) return;
-
-    const blob = new window.Blob([record.data], { type: record.type });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = record.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    await downloadStoredDocument({
+      fetchFile: getEmployeeMedicalExamFile,
+      id: examId,
+      fallbackName: `fat-${examId}.pdf`,
+      fallbackError: 'Não foi possível descarregar a Ficha de Aptidão (FAT).',
+    });
   }
 
   openNewEmployee() {

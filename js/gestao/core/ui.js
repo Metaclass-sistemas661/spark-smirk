@@ -129,10 +129,66 @@ export function attachEuroMasks(rootEl) {
   });
 }
 
-export function openModal({ title, subtitle = '', bodyHtml, footerHtml = '', size = 'default', onMount }) {
+let activeModalOnClose = null;
+let previousModalFocusEl = null;
+let confirmKeyListener = null;
+
+function handleModalKeydown(e) {
+  const confirmOverlay = document.getElementById('erpConfirmOverlay');
+  if (confirmOverlay && confirmOverlay.classList.contains('is-open')) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeConfirmOverlay();
+    }
+    return;
+  }
+  const overlay = document.getElementById('erpModalOverlay');
+  if (!overlay || !overlay.classList.contains('is-open')) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeModal();
+  } else if (e.key === 'Tab') {
+    const focusables = overlay.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+}
+
+document.addEventListener('keydown', handleModalKeydown);
+
+function closeConfirmOverlay() {
+  const existing = document.getElementById('erpConfirmOverlay');
+  if (existing) existing.remove();
+  if (confirmKeyListener) {
+    document.removeEventListener('keydown', confirmKeyListener);
+    confirmKeyListener = null;
+  }
+}
+
+export function openModal({ title, subtitle = '', bodyHtml, footerHtml = '', size = 'default', onMount, onClose = null }) {
   const overlay = document.getElementById('erpModalOverlay');
   const modal = document.getElementById('erpModal');
   if (!overlay || !modal) return;
+
+  if (typeof activeModalOnClose === 'function') {
+    try {
+      activeModalOnClose();
+    } catch {
+      // Ignora erro de limpeza anterior
+    }
+  }
+  previousModalFocusEl = document.activeElement instanceof window.HTMLElement ? document.activeElement : null;
+  activeModalOnClose = typeof onClose === 'function' ? onClose : null;
 
   modal.className = 'erp-modal';
   if (size === 'wide') modal.classList.add('erp-modal--wide');
@@ -165,29 +221,222 @@ export function openModal({ title, subtitle = '', bodyHtml, footerHtml = '', siz
     onMount(modal);
     attachEuroMasks(modal);
   }
+
+  const firstInput = modal.querySelector('input:not([type="hidden"]), select, textarea, button:not([data-modal-close])');
+  if (firstInput && typeof firstInput.focus === 'function') {
+    window.requestAnimationFrame(() => firstInput.focus());
+  }
 }
 
 export function closeModal() {
+  closeConfirmOverlay();
   const overlay = document.getElementById('erpModalOverlay');
   if (!overlay) return;
   overlay.classList.remove('is-open');
   document.body.style.overflow = '';
+  if (typeof activeModalOnClose === 'function') {
+    const fn = activeModalOnClose;
+    activeModalOnClose = null;
+    try {
+      fn();
+    } catch {
+      // Ignora falha de callback de encerramento
+    }
+  }
+  if (previousModalFocusEl && document.contains(previousModalFocusEl)) {
+    previousModalFocusEl.focus();
+  }
+  previousModalFocusEl = null;
 }
 
-export function confirmAction({ title, message, confirmLabel = 'Eliminar', onConfirm }) {
+export function confirmAction({ title, message, confirmLabel = 'Eliminar', confirmVariant = 'danger', onConfirm }) {
+  closeConfirmOverlay();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'erpConfirmOverlay';
+  overlay.className = 'erp-modal-overlay erp-confirm-overlay is-open';
+  overlay.setAttribute('role', 'alertdialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-labelledby', 'erpConfirmTitle');
+
+  const btnVariantClass =
+    confirmVariant === 'primary' ? 'erp-btn--primary' : confirmVariant === 'warning' ? 'erp-btn--warning' : 'erp-btn--danger';
+
+  overlay.innerHTML = `
+    <div class="erp-modal erp-modal--narrow">
+      <div class="erp-modal__header">
+        <div>
+          <h2 class="erp-modal__title" id="erpConfirmTitle">${escapeHtml(title)}</h2>
+        </div>
+        <button type="button" class="erp-icon-btn" data-confirm-cancel aria-label="Fechar confirmação">
+          ${ICONS.close}
+        </button>
+      </div>
+      <div class="erp-modal__body">
+        <p class="erp-confirm-msg">${escapeHtml(message)}</p>
+      </div>
+      <div class="erp-modal__footer">
+        <button type="button" class="erp-btn erp-btn--outline" data-confirm-cancel>Cancelar</button>
+        <button type="button" class="erp-btn ${btnVariantClass}" id="erpConfirmBtn">${escapeHtml(confirmLabel)}</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  const cancelReturnFocus = document.activeElement instanceof window.HTMLElement ? document.activeElement : null;
+
+  const dismiss = () => {
+    closeConfirmOverlay();
+    if (cancelReturnFocus && document.contains(cancelReturnFocus)) {
+      cancelReturnFocus.focus();
+    }
+  };
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) dismiss();
+  });
+  overlay.querySelectorAll('[data-confirm-cancel]').forEach((btn) => {
+    btn.addEventListener('click', dismiss);
+  });
+  overlay.querySelector('#erpConfirmBtn')?.addEventListener('click', () => {
+    closeConfirmOverlay();
+    if (typeof onConfirm === 'function') {
+      onConfirm();
+    }
+  });
+
+  window.requestAnimationFrame(() => {
+    overlay.querySelector('#erpConfirmBtn')?.focus();
+  });
+}
+
+export function triggerBlobDownload(dataOrBuffer, fileName = 'documento.pdf', fileType = 'application/pdf') {
+  if (!dataOrBuffer) return;
+  const blob = new window.Blob([dataOrBuffer], { type: fileType || 'application/octet-stream' });
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = String(fileName || 'documento').replace(/[/\\:*?"<>|]/g, '_');
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 4000);
+}
+
+export function openDocumentPreviewModal({
+  title,
+  subtitle = '',
+  fileName = 'documento.pdf',
+  fileType = 'application/pdf',
+  data,
+  extraMetaHtml = '',
+}) {
+  if (!data) return;
+  const safeMime = String(fileType || '').toLowerCase();
+  const isPdf = safeMime === 'application/pdf';
+  const isImage = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(safeMime);
+
+  let objectUrl = null;
+  let previewHtml = '';
+
+  if (isPdf) {
+    const blob = new window.Blob([data], { type: 'application/pdf' });
+    objectUrl = window.URL.createObjectURL(blob);
+    previewHtml = `<iframe class="erp-attachment-preview" src="${escapeHtml(objectUrl)}" title="${escapeHtml(title || fileName)}"></iframe>`;
+  } else if (isImage) {
+    const blob = new window.Blob([data], { type: safeMime });
+    objectUrl = window.URL.createObjectURL(blob);
+    previewHtml = `<img class="erp-attachment-img" src="${escapeHtml(objectUrl)}" alt="${escapeHtml(fileName)}" />`;
+  } else {
+    previewHtml = `
+      <div class="erp-empty" style="padding:36px 20px;">
+        ${ICONS.paperclip}
+        <div class="erp-empty__title">Pré-visualização disponível por transferência</div>
+        <p class="erp-empty__desc">O ficheiro <strong>${escapeHtml(fileName)}</strong> está pronto para descarga segura.</p>
+      </div>
+    `;
+  }
+
   openModal({
-    title,
-    size: 'narrow',
-    bodyHtml: `<p style="font-size:13.5px;color:var(--erp-text-secondary);line-height:1.6;">${escapeHtml(message)}</p>`,
+    title: title || fileName,
+    subtitle,
+    size: 'wide',
+    bodyHtml: `
+      ${extraMetaHtml}
+      ${previewHtml}
+    `,
     footerHtml: `
-      <button type="button" class="erp-btn erp-btn--outline" data-modal-close>Cancelar</button>
-      <button type="button" class="erp-btn erp-btn--danger" id="erpConfirmBtn">${escapeHtml(confirmLabel)}</button>
+      <button type="button" class="erp-btn erp-btn--outline" id="btnModalPreviewDownload">
+        ${ICONS.download}
+        <span>Descarregar Ficheiro</span>
+      </button>
+      <button type="button" class="erp-btn erp-btn--primary" data-modal-close>Fechar</button>
     `,
     onMount: (modal) => {
-      modal.querySelector('#erpConfirmBtn').addEventListener('click', () => {
-        closeModal();
-        onConfirm();
+      modal.querySelector('#btnModalPreviewDownload')?.addEventListener('click', () => {
+        triggerBlobDownload(data, fileName, fileType || 'application/octet-stream');
       });
     },
+    onClose: () => {
+      if (objectUrl) {
+        window.URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+      }
+    },
   });
+}
+
+export async function previewStoredDocument({
+  fetchFile,
+  id,
+  titlePrefix = 'Documento',
+  fallbackError = 'Documento indisponível.',
+}) {
+  const record = await fetchFile(id);
+  if (!record) {
+    showToast(fallbackError, 'danger');
+    return;
+  }
+  const safeName = String(record.name || 'documento.pdf');
+  const lowerName = safeName.toLowerCase();
+  const safeType =
+    record.type ||
+    (lowerName.endsWith('.pdf')
+      ? 'application/pdf'
+      : /\.(png|webp)$/i.test(lowerName)
+        ? `image/${lowerName.split('.').pop().toLowerCase()}`
+        : /\.jpe?g$/i.test(lowerName)
+          ? 'image/jpeg'
+          : 'application/octet-stream');
+
+  if (
+    safeType !== 'application/pdf' &&
+    !['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(String(safeType).toLowerCase())
+  ) {
+    triggerBlobDownload(record.data, safeName, safeType);
+    showToast('Documento descarregado para visualização local.');
+    return;
+  }
+
+  openDocumentPreviewModal({
+    title: `${titlePrefix} — ${safeName}`,
+    subtitle: `${Math.max(1, Math.round((record.size || 0) / 1024))} KB`,
+    fileName: safeName,
+    fileType: safeType,
+    data: record.data,
+  });
+}
+
+export async function downloadStoredDocument({
+  fetchFile,
+  id,
+  fallbackName = 'documento.pdf',
+  fallbackError = 'Documento indisponível.',
+}) {
+  const record = await fetchFile(id);
+  if (!record) {
+    showToast(fallbackError, 'danger');
+    return;
+  }
+  triggerBlobDownload(record.data, record.name || fallbackName, record.type || 'application/octet-stream');
 }

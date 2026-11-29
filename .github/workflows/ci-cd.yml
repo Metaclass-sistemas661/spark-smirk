@@ -27,8 +27,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write
-  checks: write
 
 env:
   NODE_VERSION: '22'
@@ -58,15 +56,15 @@ jobs:
             package-lock.json
             functions/package-lock.json
 
-      - name: Bloqueio Anti-Fuga de Ficheiros .env
+      - name: Bloqueio Anti-Fuga de Ficheiros Sensíveis
         shell: bash
         run: |
-          tracked_env=$(git ls-files '.env' '.env.*' ':!.env.example')
-          if [ -n "$tracked_env" ]; then
-            echo "::error::Ficheiros sensíveis .env detetados no histórico Git: $tracked_env"
+          tracked_secrets=$(git ls-files '.env' '.env.*' ':!.env.example' '*firebase-adminsdk*.json' '*serviceAccount*.json' '*service-account*.json' '*.pem' '*.key' '.runtimeconfig.json' 'functions/.runtimeconfig.json')
+          if [ -n "$tracked_secrets" ]; then
+            echo "::error::Ficheiros sensíveis detetados no histórico Git: $tracked_secrets"
             exit 1
           fi
-          echo "OK: Nenhum ficheiro .env privado está versionado no Git."
+          echo "OK: Nenhum ficheiro privado (.env ou credencial) está versionado no Git."
 
       - name: Instalar Dependências (Frontend + Cloud Functions)
         run: |
@@ -98,10 +96,21 @@ jobs:
             fi
           done
 
-          if grep -rn "service_role" dist/ >/dev/null 2>&1; then
-            echo "::error::Detetada referência indevida a service_role no bundle público dist/!"
+          if grep -rnE "service_role|SUPABASE_SERVICE_ROLE_KEY|Adminspark123|WhatsApp Image" dist/ >/dev/null 2>&1; then
+            echo "::error::Detetada referência indevida (segredo ou ativo não autorizado) no bundle público dist/!"
             exit 1
           fi
+
+          node -e "
+            const fs = require('fs');
+            for (const f of ['dist/index.html', 'dist/trabalhe-connosco/index.html', 'dist/login/index.html', 'dist/gestao/index.html']) {
+              const html = fs.readFileSync(f, 'utf8');
+              if (/<script\b(?![^>]*\bsrc\s*=)[^>]*>/i.test(html)) {
+                throw new Error('Inline script incompatível com CSP strict detetado em ' + f);
+              }
+            }
+            console.log('OK: HTML sem scripts inline incompatíveis com CSP.');
+          "
 
           echo "OK: Todos os entrypoints (/, /trabalhe-connosco/, /login/, /gestao/) compilados e sem chaves privadas."
 
@@ -122,6 +131,9 @@ jobs:
       github.actor != 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
     needs: [quality-and-build]
+    permissions:
+      contents: read
+      pull-requests: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -160,6 +172,8 @@ jobs:
     name: Deploy Produção (Firebase)
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     needs: [quality-and-build]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -208,7 +222,7 @@ jobs:
         run: |
           TARGET="${{ github.event.inputs.deploy_target || 'functions,hosting' }}"
           echo "A publicar alvo: $TARGET no projeto ${{ env.FIREBASE_PROJECT_ID }}..."
-          npx --yes firebase-tools@latest deploy \
+          npx --yes firebase-tools@13 deploy \
             --only "$TARGET" \
             --project "${{ env.FIREBASE_PROJECT_ID }}" \
             --non-interactive \

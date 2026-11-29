@@ -226,6 +226,32 @@ function sanitizeUserErrorMessage(rawMessage, statusCode = 400) {
 }
 
 /**
+ * Translates raw Supabase/Auth errors into user-safe Portuguese copy.
+ */
+export function translateAuthError(error) {
+  const msg = String(error?.message || error || '').toLowerCase();
+  if (msg.includes('invalid login credentials')) {
+    return 'Email ou palavra-passe inválidos. Verifique as suas credenciais e tente novamente.';
+  }
+  if (msg.includes('email not confirmed')) {
+    return 'O email ainda não foi confirmado. Verifique a sua caixa de entrada.';
+  }
+  if (msg.includes('too many requests') || msg.includes('rate limit')) {
+    return 'Demasiadas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.';
+  }
+  if (msg.includes('expired') || msg.includes('invalid') || msg.includes('otp')) {
+    return 'A ligação de recuperação expirou ou já foi utilizada. Solicite um novo email de recuperação.';
+  }
+  if (msg.includes('same password') || msg.includes('different from the old password')) {
+    return 'A nova palavra-passe deve ser diferente da palavra-passe atual.';
+  }
+  if (msg.includes('password should be at least') || msg.includes('weak')) {
+    return 'A palavra-passe não cumpre os requisitos mínimos de segurança.';
+  }
+  return sanitizeUserErrorMessage(error?.message || error, 400);
+}
+
+/**
  * Performs an authenticated JSON request to /api/** using the current Supabase access token.
  */
 export async function authenticatedApiFetch(endpoint, options = {}) {
@@ -261,7 +287,26 @@ export async function authenticatedApiFetch(endpoint, options = {}) {
 
   const payload = await response.json();
   if (!response.ok) {
-    throw new Error(sanitizeUserErrorMessage(payload?.message || payload?.error, response.status));
+    if (
+      response.status === 401 &&
+      (payload?.error === 'SESSION_TIMED_OUT' || payload?.error === 'TOKEN_REVOKED' || payload?.error === 'INVALID_TOKEN')
+    ) {
+      window.dispatchEvent(
+        new window.CustomEvent('spark:auth-required', {
+          detail: { status: response.status, error: payload.error },
+        })
+      );
+    } else if (response.status === 403 && payload?.error === 'PASSWORD_CHANGE_REQUIRED') {
+      window.dispatchEvent(
+        new window.CustomEvent('spark:auth-required', {
+          detail: { status: response.status, error: payload.error },
+        })
+      );
+    }
+    const err = new Error(sanitizeUserErrorMessage(payload?.message || payload?.error, response.status));
+    err.code = payload?.error || `HTTP_${response.status}`;
+    err.status = response.status;
+    throw err;
   }
   return payload;
 }

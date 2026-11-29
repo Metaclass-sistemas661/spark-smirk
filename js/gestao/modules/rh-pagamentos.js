@@ -1133,7 +1133,7 @@ export class RhPagamentosModule {
             : ''
         }
         <button type="button" class="erp-btn erp-btn--primary" id="btnBatchDownloadPdf">
-          ${ICONS.download}<span>Baixar Relatório PDF Spark &amp; Smirk</span>
+          ${ICONS.download}<span>Descarregar Relatório PDF Spark &amp; Smirk</span>
         </button>
       `,
       onMount: (modal) => {
@@ -1730,9 +1730,19 @@ export class RhPagamentosModule {
 
         modal.querySelectorAll('[data-del-adv]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            store.deleteEmployeeAdvance(btn.dataset.delAdv);
-            showToast('Adiantamento removido.');
-            this._openAdvancePopup(selectedEmpId, month, allowPickEmployee);
+            const advId = btn.dataset.delAdv;
+            confirmAction({
+              title: 'Eliminar Adiantamento',
+              message: 'Tem a certeza de que pretende eliminar este vale / adiantamento salarial e atualizar o Caixa da Empresa?',
+              confirmLabel: 'Eliminar',
+              onConfirm: async () => {
+                const res = await store.deleteEmployeeAdvance(advId);
+                if (res !== null) {
+                  showToast('Adiantamento eliminado.');
+                  this._openAdvancePopup(selectedEmpId, month, allowPickEmployee);
+                }
+              },
+            });
           });
         });
 

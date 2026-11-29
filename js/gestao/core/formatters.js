@@ -143,14 +143,25 @@ export function isValidNIF(nif) {
 }
 
 export function generateId(prefix) {
-  const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
+  let rand = '';
+  if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(2);
+    window.crypto.getRandomValues(arr);
+    rand = `${arr[0].toString(36)}${arr[1].toString(36)}`.slice(0, 6).toUpperCase();
+  } else {
+    rand = Date.now().toString(36).slice(-6).toUpperCase();
+  }
   const ts = Date.now().toString(36).slice(-4).toUpperCase();
   return `${prefix}-${ts}${rand}`;
 }
 
 export function downloadCSV(filename, headers, rows) {
   const sep = ';';
-  const escapeCell = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const escapeCell = (val) => {
+    const raw = String(val ?? '');
+    const neutralized = /^[\s\uFEFF]*[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
   const lines = [
     headers.map(escapeCell).join(sep),
     ...rows.map((r) => r.map(escapeCell).join(sep)),

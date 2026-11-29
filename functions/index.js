@@ -3,22 +3,99 @@ const nodemailer = require('nodemailer');
 const { onRequest } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { createClient } = require('@supabase/supabase-js');
+const {
+  UUID_RE,
+  isStrongPassword,
+  cleanText,
+  sanitizeCode,
+  sanitizeSearchToken,
+  isValidYearMonth,
+  isValidISODate,
+  normalizeFiniteMoney,
+  processAndUploadStorageFile,
+  sendStorageFileDownload,
+  redactEmployeeRecord,
+  applyEmployeeSalaryRules,
+} = require('./security-helpers');
 
 const supabaseUrlSecret = defineSecret('SUPABASE_URL');
 const supabaseAnonKeySecret = defineSecret('SUPABASE_ANON_KEY');
 const supabaseServiceRoleSecret = defineSecret('SUPABASE_SERVICE_ROLE_KEY');
+
+const IS_EMULATOR = process.env.FUNCTIONS_EMULATOR === 'true';
+const CANONICAL_PROD_ORIGIN = 'https://sparksmirk.pt';
 
 const ALLOWED_ORIGINS = new Set([
   'https://sparksmirk.pt',
   'https://www.sparksmirk.pt',
   'https://spark-smirk.web.app',
   'https://spark-smirk.firebaseapp.com',
-  'http://localhost:3000',
-  'http://localhost:4173',
-  'http://localhost:5000',
+  ...(IS_EMULATOR
+    ? ['http://localhost:3000', 'http://localhost:4173', 'http://localhost:5000']
+    : []),
 ]);
 
 const VALID_ROLES = new Set(['administrador', 'rh', 'operacional', 'operador']);
+
+const loginAttemptTracker = new Map();
+const revokedUserSessionsAfterMs = new Map();
+const lastUserActivityMs = new Map();
+const SESSION_IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 10 min inatividade + 2 min aviso + 3 min margem
+
+function pruneBoundedMap(map, maxSize = 2000) {
+  if (map.size <= maxSize) return;
+  const excess = map.size - maxSize;
+  let removed = 0;
+  for (const key of map.keys()) {
+    map.delete(key);
+    removed += 1;
+    if (removed >= excess) break;
+  }
+}
+
+function getJwtIssuedAtMs(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length < 2) return 0;
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    return Number(payload?.iat) ? Number(payload.iat) * 1000 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function checkLoginThrottle(ipHash, identifier) {
+  const now = Date.now();
+  const keys = [`pair:${ipHash}:${identifier}`, `ip:${ipHash}`];
+  for (const key of keys) {
+    const rec = loginAttemptTracker.get(key);
+    if (rec && rec.lockedUntil > now) {
+      return Math.max(1, Math.ceil((rec.lockedUntil - now) / 1000));
+    }
+  }
+  return 0;
+}
+
+function recordLoginFailure(ipHash, identifier) {
+  const now = Date.now();
+  pruneBoundedMap(loginAttemptTracker);
+  const specs = [
+    { key: `pair:${ipHash}:${identifier}`, windowMs: 2 * 60 * 1000, limit: 5, lockMs: 60 * 1000 },
+    { key: `ip:${ipHash}`, windowMs: 5 * 60 * 1000, limit: 20, lockMs: 2 * 60 * 1000 },
+  ];
+  for (const spec of specs) {
+    const cur = loginAttemptTracker.get(spec.key);
+    const activeWindow = cur && now - cur.firstAt < spec.windowMs;
+    const count = activeWindow ? cur.count + 1 : 1;
+    const firstAt = activeWindow ? cur.firstAt : now;
+    const lockedUntil = count >= spec.limit ? now + spec.lockMs : 0;
+    loginAttemptTracker.set(spec.key, { count, firstAt, lockedUntil });
+  }
+}
+
+function clearLoginThrottle(ipHash, identifier) {
+  loginAttemptTracker.delete(`pair:${ipHash}:${identifier}`);
+}
 
 function applySecurityHeaders(req, res) {
   const origin = req.headers.origin;
@@ -29,6 +106,8 @@ function applySecurityHeaders(req, res) {
   res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+  res.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('X-Frame-Options', 'DENY');
   res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -56,16 +135,25 @@ function isRecoveryOnlyToken(token) {
 }
 
 function getSafeRequestOrigin(req) {
+  if (!IS_EMULATOR) {
+    const origin = (req.headers.origin || '').trim();
+    if (
+      origin &&
+      (origin === 'https://sparksmirk.pt' || origin === 'https://www.sparksmirk.pt')
+    ) {
+      return origin;
+    }
+    return CANONICAL_PROD_ORIGIN;
+  }
   const origin = (req.headers.origin || '').trim();
   if (origin && ALLOWED_ORIGINS.has(origin)) {
     return origin;
   }
-  return 'https://sparksmirk.pt';
+  return CANONICAL_PROD_ORIGIN;
 }
 
 function getClientIpHash(req) {
-  const rawForwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  const rawIp = rawForwarded || String(req.ip || '').trim();
+  const rawIp = String(req.ip || '').trim() || String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
   if (!rawIp) return '';
   return crypto.createHash('sha256').update(rawIp).digest('hex').slice(0, 32);
 }
@@ -152,8 +240,6 @@ function formatUserSafeError(err, fallbackMessage, contextTag = 'API_DB_ERROR') 
 
   return fallbackMessage;
 }
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function resolveRhEmployeeUuid(supabaseAdmin, empCode) {
   const clean = String(empCode || '').trim();
@@ -655,6 +741,7 @@ function defaultPermissionsForRole(role = 'operador') {
         editar: true,
         excluir: true,
         assiduidade: true,
+        exames_medicos: true,
         ordenados: true,
         pagamentos: true,
       },
@@ -682,6 +769,7 @@ function defaultPermissionsForRole(role = 'operador') {
         editar: true,
         excluir: false,
         assiduidade: true,
+        exames_medicos: true,
         ordenados: true,
         pagamentos: true,
       },
@@ -709,6 +797,7 @@ function defaultPermissionsForRole(role = 'operador') {
         editar: false,
         excluir: false,
         assiduidade: true,
+        exames_medicos: false,
         ordenados: false,
         pagamentos: false,
       },
@@ -735,6 +824,7 @@ function defaultPermissionsForRole(role = 'operador') {
       editar: false,
       excluir: false,
       assiduidade: false,
+      exames_medicos: false,
       ordenados: false,
       pagamentos: false,
     },
@@ -789,33 +879,68 @@ function hasModuleAction(profile, moduleKey, actionKey = 'ver') {
   return profile.permissoes?.[moduleKey]?.[actionKey] === true;
 }
 
+function canAccessRecruitmentCandidates(profile) {
+  if (!profile || profile.ativo === false) return false;
+  return (
+    profile.nivel_acesso === 'administrador' ||
+    profile.nivel_acesso === 'rh' ||
+    hasModuleAction(profile, 'rh_funcionarios', 'criar') ||
+    hasModuleAction(profile, 'rh_funcionarios', 'editar')
+  );
+}
+
 function redactSnapshotForProfile(rawSnapshot, profile) {
   const snap = rawSnapshot && typeof rawSnapshot === 'object' ? { ...rawSnapshot } : {};
   const canSeeEmpSalary = hasModuleAction(profile, 'rh_funcionarios', 'ordenados');
   const canSeeEmpPayable = hasModuleAction(profile, 'rh_funcionarios', 'pagamentos');
+  const canSeeEmpMedical =
+    hasModuleAction(profile, 'rh_funcionarios', 'exames_medicos') ||
+    profile?.nivel_acesso === 'administrador' ||
+    profile?.nivel_acesso === 'rh';
+  const canEditEmp = hasModuleAction(profile, 'rh_funcionarios', 'editar');
   const canSeeRecibos = hasModuleAction(profile, 'rh_recibos', 'ver');
   const canSeeOpValues = hasModuleAction(profile, 'op_obras', 'valores');
 
   if (!canSeeEmpSalary && Array.isArray(snap.employees)) {
-    snap.employees = snap.employees.map((emp) => ({
-      ...emp,
-      baseSalary: 0,
-      dailyRate: 0,
-      hourlyRate: 0,
-      mealAllowance: 0,
-      ssPercentage: 0,
-      offPayrollType: 'mensal',
-      offPayrollAmount: 0,
-      twelfths: 'Não',
-      twelfthsVacationManual: 0,
-      twelfthsChristmasManual: 0,
-      iban: '',
-      _salaryRestricted: true,
-    }));
+    snap.employees = snap.employees.map((emp) => {
+      const redacted = redactEmployeeRecord(emp);
+      if (!canEditEmp && !canSeeEmpPayable && profile?.nivel_acesso !== 'rh' && profile?.nivel_acesso !== 'administrador') {
+        redacted.nif = '';
+        redacted.niss = '';
+        redacted.cc = '';
+        redacted.address = '';
+      }
+      return redacted;
+    });
   }
 
   if (!canSeeEmpPayable) {
     snap.employeeAdvances = [];
+  }
+
+  if (!canSeeEmpSalary && !canSeeEmpPayable && snap.attendance && typeof snap.attendance === 'object') {
+    const cleanAttendance = {};
+    for (const [empId, datesMap] of Object.entries(snap.attendance)) {
+      if (!datesMap || typeof datesMap !== 'object') continue;
+      cleanAttendance[empId] = {};
+      for (const [iso, rec] of Object.entries(datesMap)) {
+        if (!rec || typeof rec !== 'object') continue;
+        cleanAttendance[empId][iso] = {
+          ...rec,
+          saturdayBonus: 0,
+          saturdayTaxMode: '',
+        };
+      }
+    }
+    snap.attendance = cleanAttendance;
+  }
+
+  if (!canSeeEmpMedical) {
+    snap.employeeMedicalExams = [];
+  }
+
+  if (!canAccessRecruitmentCandidates(profile)) {
+    snap.candidates = [];
   }
 
   if (!canSeeRecibos) {
@@ -911,8 +1036,8 @@ async function countDbProfiles(supabaseAdmin) {
       .schema('seguranca')
       .from('perfis_utilizadores')
       .select('id', { count: 'exact', head: true });
-    if (!countRes.error) {
-      return countRes.count || 0;
+    if (!countRes.error && typeof countRes.count === 'number') {
+      return countRes.count;
     }
   } catch {
     // Fallback para bridge RPC abaixo
@@ -920,11 +1045,13 @@ async function countDbProfiles(supabaseAdmin) {
 
   try {
     const { data, error } = await supabaseAdmin.rpc('spark_count_perfis');
-    if (!error) return Number(data) || 0;
+    if (!error && data !== null && data !== undefined && !Number.isNaN(Number(data))) {
+      return Number(data);
+    }
   } catch {
     // Ignore
   }
-  return 0;
+  return null;
 }
 
 async function upsertDbProfile(supabaseAdmin, payload) {
@@ -1069,7 +1196,11 @@ function buildEffectiveProfile(authUser, dbRow) {
 }
 
 async function resolveCallerContext(req, supabaseAdmin, options = {}) {
-  const { allowRecoverySession = false } = options;
+  const {
+    allowRecoverySession = false,
+    allowProvisionalSession = false,
+    enforceIdleTimeout = false,
+  } = options;
   const token = getBearerToken(req);
   if (!token) {
     return { errorStatus: 401, errorCode: 'MISSING_BEARER_TOKEN' };
@@ -1085,14 +1216,40 @@ async function resolveCallerContext(req, supabaseAdmin, options = {}) {
   }
 
   const authUser = data.user;
-  const { data: existingRow } = await fetchDbProfile(supabaseAdmin, authUser.id);
+  const issuedAtMs = getJwtIssuedAtMs(token);
+  const memRevokedAt = revokedUserSessionsAfterMs.get(authUser.id) || 0;
+  const metaRevokedAt = Number(authUser.app_metadata?.session_revoked_after || 0);
+  const effectiveRevokedAt = Math.max(memRevokedAt, metaRevokedAt);
+  if (effectiveRevokedAt > 0 && issuedAtMs > 0 && issuedAtMs <= effectiveRevokedAt) {
+    return { errorStatus: 401, errorCode: 'SESSION_TIMED_OUT' };
+  }
+
+  const { data: existingRow, dbError: profileFetchErr } = await fetchDbProfile(supabaseAdmin, authUser.id);
   let profile = buildEffectiveProfile(authUser, existingRow);
 
-  // Bootstrap inicial: se ainda não existe perfil para este utilizador criado previamente
-  if (!existingRow && !authUser.app_metadata?.nivel_acesso) {
-    const count = await countDbProfiles(supabaseAdmin);
+  if (enforceIdleTimeout) {
+    const lastDbTouch = existingRow?.ultimo_login_em ? Date.parse(existingRow.ultimo_login_em) : 0;
+    const lastMemTouch = lastUserActivityMs.get(authUser.id) || 0;
+    const latestTouch = Math.max(Number.isFinite(lastDbTouch) ? lastDbTouch : 0, lastMemTouch);
+    if (latestTouch > 0 && Date.now() - latestTouch > SESSION_IDLE_TIMEOUT_MS) {
+      return { errorStatus: 401, errorCode: 'SESSION_TIMED_OUT' };
+    }
+    const nowMs = Date.now();
+    if (nowMs - lastMemTouch > 60 * 1000) {
+      pruneBoundedMap(lastUserActivityMs);
+      lastUserActivityMs.set(authUser.id, nowMs);
+      touchDbLogin(supabaseAdmin, authUser.id).catch(() => {});
+    }
+  }
 
-    const initialRole = !count || count === 0 ? 'administrador' : 'operador';
+  // Bootstrap inicial: se ainda não existe perfil para este utilizador criado previamente (fail-closed em caso de erro de BD)
+  if (!existingRow && !profileFetchErr && !authUser.app_metadata?.nivel_acesso) {
+    const count = await countDbProfiles(supabaseAdmin);
+    if (count === null) {
+      return { errorStatus: 503, errorCode: 'PROFILE_BOOTSTRAP_UNAVAILABLE' };
+    }
+
+    const initialRole = count === 0 ? 'administrador' : 'operador';
     const initialPerms = defaultPermissionsForRole(initialRole);
 
     const bootstrapRow = {
@@ -1133,7 +1290,14 @@ async function resolveCallerContext(req, supabaseAdmin, options = {}) {
     return { errorStatus: 403, errorCode: 'ACCOUNT_DISABLED' };
   }
 
-  return { authUser, profile, existingRow };
+  const mustRotatePassword = Boolean(
+    profile.senha_provisoria || authUser.app_metadata?.must_change_password
+  );
+  if (!allowProvisionalSession && mustRotatePassword) {
+    return { errorStatus: 403, errorCode: 'PASSWORD_CHANGE_REQUIRED' };
+  }
+
+  return { authUser, profile, existingRow, token };
 }
 
 exports.api = onRequest(
@@ -1207,16 +1371,16 @@ exports.api = onRequest(
           return;
         }
 
-        const fullName = String(body.fullName || '').trim();
-        const email = String(body.email || '').trim().toLowerCase();
-        const phone = String(body.phone || '').trim();
-        const district = String(body.district || 'Porto').trim();
-        const specialty = String(body.specialty || '').trim();
-        const experience = String(body.experience || '1 a 3 anos').trim();
-        const availability = String(body.availability || 'Imediata').trim();
-        const drivingLicense = String(body.drivingLicense || 'Não indicada').trim();
-        const certifications = String(body.certifications || '').trim();
-        const message = String(body.message || '').trim();
+        const fullName = cleanText(body.fullName, 120);
+        const email = cleanText(body.email, 160).toLowerCase();
+        const phone = cleanText(body.phone, 40);
+        const district = cleanText(body.district || 'Porto', 80);
+        const specialty = cleanText(body.specialty, 120);
+        const experience = cleanText(body.experience || '1 a 3 anos', 80);
+        const availability = cleanText(body.availability || 'Imediata', 80);
+        const drivingLicense = cleanText(body.drivingLicense || 'Não indicada', 80);
+        const certifications = cleanText(body.certifications, 400);
+        const message = cleanText(body.message, 4000);
         const rgpdConsent = body.rgpdConsent === true;
 
         if (fullName.length < 2) {
@@ -1255,6 +1419,28 @@ exports.api = onRequest(
           return;
         }
 
+        const ipHash = getClientIpHash(req);
+        if (ipHash) {
+          try {
+            const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+            const { count, error: rlErr } = await supabaseAdmin
+              .schema('rh')
+              .from('candidaturas')
+              .select('id', { count: 'exact', head: true })
+              .eq('ip_hash', ipHash)
+              .gte('criado_em', oneHourAgo);
+            if (!rlErr && (count || 0) >= 6) {
+              res.status(429).json({
+                error: 'RATE_LIMITED',
+                message: 'Foram enviadas várias candidaturas seguidas a partir desta ligação. Aguarde alguns minutos e tente novamente.',
+              });
+              return;
+            }
+          } catch (rlCatchErr) {
+            console.warn('[CAREERS_RATELIMIT_WARN]', rlCatchErr?.message || rlCatchErr);
+          }
+        }
+
         const rawCvB64 = String(body.cvBase64 || '');
         if (!rawCvB64) {
           res.status(400).json({
@@ -1264,71 +1450,25 @@ exports.api = onRequest(
           return;
         }
 
-        const cvBuffer = Buffer.from(rawCvB64, 'base64');
-        if (cvBuffer.length === 0 || cvBuffer.length > 10 * 1024 * 1024) {
-          res.status(400).json({
-            error: 'INVALID_CV_SIZE',
-            message: 'O currículo excede o limite máximo permitido de 10 MB.',
+        const candCode = `CAN-${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const uploadRes = await processAndUploadStorageFile(supabaseAdmin, {
+          bucket: 'curriculos-candidatos',
+          folderParts: [candCode],
+          recordCode: candCode,
+          rawBase64: rawCvB64,
+          fileName: body.cvFileName || 'curriculo.pdf',
+          allowWordDocs: true,
+          formatUserSafeError,
+        });
+        if (uploadRes.errorCode) {
+          res.status(uploadRes.errorStatus).json({
+            error: uploadRes.errorCode === 'INVALID_MIME' || uploadRes.errorCode === 'MISMATCHED_EXTENSION' ? 'INVALID_CV_TYPE' : uploadRes.errorCode,
+            message: uploadRes.message,
           });
           return;
         }
 
-        const rawMime = String(body.cvFileType || 'application/pdf').toLowerCase();
-        const allowedMimes = new Set([
-          'application/pdf',
-          'application/msword',
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          'image/png',
-          'image/jpeg',
-        ]);
-        const safeFileExtOk = /\.(pdf|docx?|png|jpe?g)$/i.test(String(body.cvFileName || ''));
-        if (!allowedMimes.has(rawMime) && !safeFileExtOk) {
-          res.status(400).json({
-            error: 'INVALID_CV_TYPE',
-            message: 'Formato não suportado. Envie o currículo em PDF, DOC, DOCX, PNG ou JPG.',
-          });
-          return;
-        }
-        const effectiveMime = allowedMimes.has(rawMime) ? rawMime : 'application/pdf';
-
-        const ipHash = getClientIpHash(req);
-        if (ipHash) {
-          try {
-            const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-            const { count } = await supabaseAdmin
-              .schema('rh')
-              .from('candidaturas')
-              .select('id', { count: 'exact', head: true })
-              .eq('ip_hash', ipHash)
-              .gte('criado_em', oneHourAgo);
-            if ((count || 0) >= 6) {
-              res.status(429).json({
-                error: 'RATE_LIMITED',
-                message: 'Foram enviadas várias candidaturas seguidas a partir desta ligação. Aguarde alguns minutos e tente novamente.',
-              });
-              return;
-            }
-          } catch {
-            // Ignora rate limit se tabela ainda não existir
-          }
-        }
-
-        const candCode = `CAN-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
-        const originalName = String(body.cvFileName || 'curriculo.pdf');
-        const safeName = originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
-        const storagePath = `${candCode}/${safeName}`;
-
-        const { error: uploadErr } = await supabaseAdmin.storage
-          .from('curriculos-candidatos')
-          .upload(storagePath, cvBuffer, { contentType: effectiveMime, upsert: true });
-
-        if (uploadErr) {
-          res.status(400).json({
-            error: 'CV_UPLOAD_ERROR',
-            message: formatUserSafeError(uploadErr, 'Não foi possível enviar o currículo neste momento. Tente novamente.', 'CAREERS_CV_UPLOAD_ERROR'),
-          });
-          return;
-        }
+        const { storagePath, fileName: originalName, mime: effectiveMime, fileSize } = uploadRes;
 
         const dbPayload = {
           code: candCode,
@@ -1344,7 +1484,7 @@ exports.api = onRequest(
           message,
           cvFileName: originalName,
           cvFileType: effectiveMime,
-          cvFileSize: cvBuffer.length,
+          cvFileSize: fileSize,
           cvStoragePath: storagePath,
           ipHash,
         };
@@ -1380,7 +1520,7 @@ exports.api = onRequest(
                 mensagem: message || null,
                 cv_nome_ficheiro: originalName,
                 cv_tipo_mime: effectiveMime,
-                cv_tamanho_bytes: cvBuffer.length,
+                cv_tamanho_bytes: fileSize,
                 cv_caminho_storage: storagePath,
                 estado: 'Nova',
                 ip_hash: ipHash || null,
@@ -1440,6 +1580,7 @@ exports.api = onRequest(
         const body = req.body && typeof req.body === 'object' ? req.body : {};
         const rawIdentifier = String(body.identifier || body.username || body.email || '')
           .trim()
+          .replace(/^@/, '')
           .toLowerCase();
         const password = String(body.password || '');
 
@@ -1451,6 +1592,17 @@ exports.api = onRequest(
           return;
         }
 
+        const ipHash = getClientIpHash(req);
+        const lockSeconds = checkLoginThrottle(ipHash, rawIdentifier);
+        if (lockSeconds > 0) {
+          res.status(429).json({
+            error: 'RATE_LIMITED',
+            retryAfterSeconds: lockSeconds,
+            message: `Demasiadas tentativas falhadas seguidas. Aguarde ${lockSeconds} segundos antes de tentar novamente.`,
+          });
+          return;
+        }
+
         let resolvedAuthEmail = rawIdentifier.includes('@') ? rawIdentifier : '';
 
         try {
@@ -1458,17 +1610,8 @@ exports.api = onRequest(
             'spark_resolve_login_identifier',
             { p_identifier: rawIdentifier }
           );
-          if (!resolveErr && resolved?.found) {
-            if (resolved.ativo === false) {
-              res.status(403).json({
-                error: 'ACCOUNT_DISABLED',
-                message: 'A sua conta encontra-se desativada ou bloqueada. Contacte a administração.',
-              });
-              return;
-            }
-            if (resolved.auth_email) {
-              resolvedAuthEmail = String(resolved.auth_email).trim().toLowerCase();
-            }
+          if (!resolveErr && resolved?.found && resolved.auth_email) {
+            resolvedAuthEmail = String(resolved.auth_email).trim().toLowerCase();
           }
         } catch {
           // Fallback abaixo caso a migração 05 ainda não tenha sido aplicada
@@ -1485,6 +1628,14 @@ exports.api = onRequest(
         }
 
         if (!resolvedAuthEmail) {
+          recordLoginFailure(ipHash, rawIdentifier);
+          await writeAuditLog(supabaseAdmin, {
+            userId: null,
+            userEmail: rawIdentifier,
+            modulo: 'seguranca.login',
+            acao: 'LOGIN_FALHADO',
+            detalhes: { ip_hash: ipHash, reason: 'UNKNOWN_IDENTIFIER' },
+          }).catch(() => {});
           res.status(401).json({
             error: 'INVALID_CREDENTIALS',
             message: 'Utilizador ou palavra-passe inválidos. Verifique as suas credenciais e tente novamente.',
@@ -1502,6 +1653,14 @@ exports.api = onRequest(
         });
 
         if (loginErr || !loginData?.session || !loginData?.user) {
+          recordLoginFailure(ipHash, rawIdentifier);
+          await writeAuditLog(supabaseAdmin, {
+            userId: null,
+            userEmail: resolvedAuthEmail,
+            modulo: 'seguranca.login',
+            acao: 'LOGIN_FALHADO',
+            detalhes: { ip_hash: ipHash, reason: 'INVALID_CREDENTIALS' },
+          }).catch(() => {});
           const msgLower = String(loginErr?.message || '').toLowerCase();
           if (msgLower.includes('too many requests') || msgLower.includes('rate limit')) {
             res.status(429).json({
@@ -1521,6 +1680,14 @@ exports.api = onRequest(
         const profile = buildEffectiveProfile(loginData.user, existingRow);
 
         if (!profile.ativo) {
+          await writeAuditLog(supabaseAdmin, {
+            userId: loginData.user.id,
+            userEmail: loginData.user.email,
+            modulo: 'seguranca.login',
+            acao: 'LOGIN_BLOQUEADO_CONTA_INATIVA',
+            entidadeId: loginData.user.id,
+            detalhes: { ip_hash: ipHash },
+          }).catch(() => {});
           res.status(403).json({
             error: 'ACCOUNT_DISABLED',
             message: 'A sua conta encontra-se desativada ou bloqueada.',
@@ -1528,7 +1695,18 @@ exports.api = onRequest(
           return;
         }
 
+        clearLoginThrottle(ipHash, rawIdentifier);
+        pruneBoundedMap(lastUserActivityMs);
+        lastUserActivityMs.set(loginData.user.id, Date.now());
         await touchDbLogin(supabaseAdmin, loginData.user.id);
+        await writeAuditLog(supabaseAdmin, {
+          userId: loginData.user.id,
+          userEmail: loginData.user.email,
+          modulo: 'seguranca.login',
+          acao: 'LOGIN_SUCESSO',
+          entidadeId: loginData.user.id,
+          detalhes: { ip_hash: ipHash, provisional: Boolean(profile.senha_provisoria) },
+        }).catch(() => {});
 
         res.status(200).json({
           authenticated: true,
@@ -1550,12 +1728,16 @@ exports.api = onRequest(
     // ── POST /api/auth/verify ────────────────────────────────────────────────
     if (req.method === 'POST' && requestPath === '/api/auth/verify') {
       try {
-        const ctx = await resolveCallerContext(req, supabaseAdmin);
+        const ctx = await resolveCallerContext(req, supabaseAdmin, {
+          allowProvisionalSession: true,
+        });
         if (ctx.errorStatus) {
           res.status(ctx.errorStatus).json({ authenticated: false, error: ctx.errorCode });
           return;
         }
 
+        pruneBoundedMap(lastUserActivityMs);
+        lastUserActivityMs.set(ctx.authUser.id, Date.now());
         await touchDbLogin(supabaseAdmin, ctx.authUser.id);
 
         res.status(200).json({
@@ -1690,12 +1872,7 @@ exports.api = onRequest(
           }
 
           if (checkResult.user_exists && checkResult.is_placeholder_only) {
-            res.status(400).json({
-              error: 'RECOVERY_EMAIL_NOT_CONFIGURED',
-              message:
-                'Este utilizador ainda não registou um email de recuperação na aba Configurações. Contacte o administrador para redefinir o acesso.',
-            });
-            return;
+            console.info('[RECOVERY_SKIPPED_PLACEHOLDER]', { userId: checkResult.utilizador_id || null });
           }
 
           res.status(200).json({
@@ -1838,9 +2015,8 @@ exports.api = onRequest(
 
         res.status(200).json({
           ok: true,
-          deliveryChannel,
           message:
-            'Enviámos as instruções personalizadas de recuperação para o email registado na sua conta. Verifique também a pasta de spam ou correio não solicitado.',
+            'Se a conta estiver registada, ativa e com email configurado, enviaremos em instantes as instruções personalizadas de recuperação.',
         });
         return;
       } catch (err) {
@@ -1858,21 +2034,44 @@ exports.api = onRequest(
       try {
         const ctx = await resolveCallerContext(req, supabaseAdmin, {
           allowRecoverySession: true,
+          allowProvisionalSession: true,
         });
         if (ctx.errorStatus) {
           res.status(ctx.errorStatus).json({ error: ctx.errorCode });
           return;
         }
 
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const newPassword = String(body.newPassword || '');
+        if (!isStrongPassword(newPassword)) {
+          res.status(400).json({
+            error: 'WEAK_PASSWORD',
+            message: 'A palavra-passe deve ter no mínimo 8 caracteres, maiúscula, minúscula, número e carácter especial.',
+          });
+          return;
+        }
+
         const nowIso = new Date().toISOString();
         const ipHash = getClientIpHash(req);
 
-        await supabaseAdmin.auth.admin.updateUserById(ctx.authUser.id, {
+        const { error: authUpdateErr } = await supabaseAdmin.auth.admin.updateUserById(ctx.authUser.id, {
+          password: newPassword,
           app_metadata: {
             ...(ctx.authUser.app_metadata || {}),
             must_change_password: false,
           },
         });
+        if (authUpdateErr) {
+          res.status(400).json({
+            error: 'AUTH_UPDATE_FAILED',
+            message: formatUserSafeError(
+              authUpdateErr,
+              'Não foi possível concluir a redefinição da palavra-passe.',
+              'AUTH_RECOVERY_UPDATE_FAILED'
+            ),
+          });
+          return;
+        }
 
         let dbSynced = false;
         try {
@@ -1932,9 +2131,21 @@ exports.api = onRequest(
     // ── POST /api/auth/complete-password-change ──────────────────────────────
     if (req.method === 'POST' && requestPath === '/api/auth/complete-password-change') {
       try {
-        const ctx = await resolveCallerContext(req, supabaseAdmin);
+        const ctx = await resolveCallerContext(req, supabaseAdmin, {
+          allowProvisionalSession: true,
+        });
         if (ctx.errorStatus) {
           res.status(ctx.errorStatus).json({ error: ctx.errorCode });
+          return;
+        }
+
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const newPassword = String(body.newPassword || '');
+        if (!isStrongPassword(newPassword)) {
+          res.status(400).json({
+            error: 'WEAK_PASSWORD',
+            message: 'A nova palavra-passe deve ter no mínimo 8 caracteres, maiúscula, minúscula, número e carácter especial.',
+          });
           return;
         }
 
@@ -1942,6 +2153,7 @@ exports.api = onRequest(
         const { error: authUpdateErr } = await supabaseAdmin.auth.admin.updateUserById(
           ctx.authUser.id,
           {
+            password: newPassword,
             app_metadata: {
               ...(ctx.authUser.app_metadata || {}),
               must_change_password: false,
@@ -2055,9 +2267,35 @@ exports.api = onRequest(
         }
 
         const currentAuthEmail = String(ctx.authUser.email || '').trim().toLowerCase();
+        const isPlaceholderAuthEmail = currentAuthEmail.endsWith('@sistema.sparksmirk.internal');
         let shouldSyncAuthEmail = false;
 
         if (emailRecuperacao && emailRecuperacao !== currentAuthEmail) {
+          if (!isPlaceholderAuthEmail) {
+            const currentPw = String(body.currentPassword || '');
+            if (!currentPw || !supabaseAnonKey) {
+              res.status(400).json({
+                error: 'CURRENT_PASSWORD_REQUIRED',
+                message: 'Para alterar o email de início de sessão principal, confirme a sua palavra-passe atual.',
+              });
+              return;
+            }
+            const supabasePublic = createClient(supabaseUrl, supabaseAnonKey, {
+              auth: { autoRefreshToken: false, persistSession: false },
+            });
+            const { error: verifyPwErr } = await supabasePublic.auth.signInWithPassword({
+              email: currentAuthEmail,
+              password: currentPw,
+            });
+            if (verifyPwErr) {
+              res.status(401).json({
+                error: 'INVALID_CURRENT_PASSWORD',
+                message: 'A palavra-passe atual indicada está incorreta.',
+              });
+              return;
+            }
+          }
+
           const { rows: allRows } = await listDbProfiles(supabaseAdmin);
           const conflict = (allRows || []).find(
             (r) =>
@@ -2195,10 +2433,32 @@ exports.api = onRequest(
       }
     }
 
+function assertAdminDelegationAllowed(callerProfile, { targetRole, targetPerms = null, existingTargetRole = null }) {
+  const isGlobalAdmin = callerProfile?.nivel_acesso === 'administrador';
+  if (isGlobalAdmin) return null;
+
+  if (existingTargetRole === 'administrador' || targetRole === 'administrador') {
+    return 'Apenas administradores globais podem criar, editar ou remover contas de administrador.';
+  }
+
+  if (targetPerms && typeof targetPerms === 'object') {
+    for (const [modKey, actions] of Object.entries(targetPerms)) {
+      if (!actions || typeof actions !== 'object') continue;
+      for (const [actKey, granted] of Object.entries(actions)) {
+        if (granted !== true) continue;
+        if (modKey === 'admin_utilizadores' || callerProfile?.permissoes?.[modKey]?.[actKey] !== true) {
+          return 'Não pode atribuir permissões de administração ou acessos superiores aos da sua própria conta.';
+        }
+      }
+    }
+  }
+  return null;
+}
+
     // ── GET /api/admin/users ─────────────────────────────────────────────────
     if (req.method === 'GET' && requestPath === '/api/admin/users') {
       try {
-        const ctx = await resolveCallerContext(req, supabaseAdmin);
+        const ctx = await resolveCallerContext(req, supabaseAdmin, { enforceIdleTimeout: true });
         if (ctx.errorStatus) {
           res.status(ctx.errorStatus).json({ error: ctx.errorCode });
           return;
@@ -2245,7 +2505,7 @@ exports.api = onRequest(
     // ── POST /api/admin/users ────────────────────────────────────────────────
     if (req.method === 'POST' && requestPath === '/api/admin/users') {
       try {
-        const ctx = await resolveCallerContext(req, supabaseAdmin);
+        const ctx = await resolveCallerContext(req, supabaseAdmin, { enforceIdleTimeout: true });
         if (ctx.errorStatus) {
           res.status(ctx.errorStatus).json({ error: ctx.errorCode });
           return;
@@ -2260,15 +2520,24 @@ exports.api = onRequest(
         }
 
         const body = req.body && typeof req.body === 'object' ? req.body : {};
-        const nomeCompleto = String(body.nome_completo || '').trim();
-        const email = String(body.email || '').trim().toLowerCase();
-        const cargo = String(body.cargo || 'Colaborador Interno').trim();
-        const departamento = String(body.departamento || 'Geral').trim();
-        const telefone = String(body.telefone || '').trim();
+        const nomeCompleto = cleanText(body.nome_completo, 120);
+        const email = cleanText(body.email, 160).toLowerCase();
+        const cargo = cleanText(body.cargo || 'Colaborador Interno', 80);
+        const departamento = cleanText(body.departamento || 'Geral', 80);
+        const telefone = cleanText(body.telefone, 30);
         const nivelAcesso = VALID_ROLES.has(body.nivel_acesso) ? body.nivel_acesso : 'operador';
         const provisionalPassword = String(body.provisionalPassword || '');
         const requireChange = body.senha_provisoria !== false;
         const permissoes = normalizePermissions(body.permissoes, nivelAcesso);
+
+        const escalationErr = assertAdminDelegationAllowed(ctx.profile, {
+          targetRole: nivelAcesso,
+          targetPerms: permissoes,
+        });
+        if (escalationErr) {
+          res.status(403).json({ error: 'PRIVILEGE_ESCALATION_BLOCKED', message: escalationErr });
+          return;
+        }
 
         if (!nomeCompleto || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
           res.status(400).json({
@@ -2278,10 +2547,10 @@ exports.api = onRequest(
           return;
         }
 
-        if (provisionalPassword.length < 8) {
+        if (!isStrongPassword(provisionalPassword)) {
           res.status(400).json({
             error: 'WEAK_PASSWORD',
-            message: 'A palavra-passe provisória deve ter pelo menos 8 caracteres.',
+            message: 'A palavra-passe provisória deve ter pelo menos 8 caracteres, incluindo maiúscula, minúscula, número e símbolo.',
           });
           return;
         }
@@ -2355,7 +2624,7 @@ exports.api = onRequest(
       const targetUserId = userIdMatch[1];
 
       try {
-        const ctx = await resolveCallerContext(req, supabaseAdmin);
+        const ctx = await resolveCallerContext(req, supabaseAdmin, { enforceIdleTimeout: true });
         if (ctx.errorStatus) {
           res.status(ctx.errorStatus).json({ error: ctx.errorCode });
           return;
@@ -2382,11 +2651,11 @@ exports.api = onRequest(
           const currentEffective = buildEffectiveProfile(existingAuth, existingDb);
 
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const nomeCompleto = String(body.nome_completo ?? currentEffective.nome_completo).trim();
-          const email = String(body.email ?? currentEffective.email).trim().toLowerCase();
-          const cargo = String(body.cargo ?? currentEffective.cargo).trim();
-          const departamento = String(body.departamento ?? currentEffective.departamento).trim();
-          const telefone = String(body.telefone ?? currentEffective.telefone).trim();
+          const nomeCompleto = cleanText(body.nome_completo ?? currentEffective.nome_completo, 120);
+          const email = cleanText(body.email ?? currentEffective.email, 160).toLowerCase();
+          const cargo = cleanText(body.cargo ?? currentEffective.cargo, 80);
+          const departamento = cleanText(body.departamento ?? currentEffective.departamento, 80);
+          const telefone = cleanText(body.telefone ?? currentEffective.telefone, 30);
           const nivelAcesso = VALID_ROLES.has(body.nivel_acesso)
             ? body.nivel_acesso
             : currentEffective.nivel_acesso;
@@ -2395,7 +2664,27 @@ exports.api = onRequest(
             ? normalizePermissions(body.permissoes, nivelAcesso)
             : normalizePermissions(currentEffective.permissoes, nivelAcesso);
 
-          if (targetUserId === ctx.authUser.id && (!ativo || nivelAcesso !== 'administrador')) {
+          const escalationErr = assertAdminDelegationAllowed(ctx.profile, {
+            targetRole: nivelAcesso,
+            targetPerms: body.permissoes ? permissoes : null,
+            existingTargetRole: currentEffective.nivel_acesso,
+          });
+          if (escalationErr) {
+            res.status(403).json({ error: 'PRIVILEGE_ESCALATION_BLOCKED', message: escalationErr });
+            return;
+          }
+
+          if (targetUserId === ctx.authUser.id && ctx.profile.nivel_acesso !== 'administrador') {
+            if (nivelAcesso !== currentEffective.nivel_acesso || body.permissoes) {
+              res.status(403).json({
+                error: 'CANNOT_SELF_ESCALATE',
+                message: 'Não pode alterar o seu próprio perfil ou permissões.',
+              });
+              return;
+            }
+          }
+
+          if (targetUserId === ctx.authUser.id && (!ativo || (ctx.profile.nivel_acesso === 'administrador' && nivelAcesso !== 'administrador'))) {
             res.status(400).json({
               error: 'CANNOT_LOCK_SELF',
               message: 'Não pode desativar ou remover o perfil de administrador da sua própria conta.',
@@ -2415,10 +2704,10 @@ exports.api = onRequest(
           }
 
           const newProvisionalPassword = String(body.provisionalPassword || '').trim();
-          if (newProvisionalPassword && newProvisionalPassword.length < 8) {
+          if (newProvisionalPassword && !isStrongPassword(newProvisionalPassword)) {
             res.status(400).json({
               error: 'WEAK_PASSWORD',
-              message: 'A nova senha provisória deve ter pelo menos 8 caracteres.',
+              message: 'A nova palavra-passe provisória deve ter pelo menos 8 caracteres, maiúscula, minúscula, número e símbolo.',
             });
             return;
           }
@@ -2520,6 +2809,15 @@ exports.api = onRequest(
           return;
         }
 
+        const { data: delTargetRow } = await fetchDbProfile(supabaseAdmin, targetUserId);
+        if (delTargetRow?.nivel_acesso === 'administrador' && ctx.profile.nivel_acesso !== 'administrador') {
+          res.status(403).json({
+            error: 'PRIVILEGE_ESCALATION_BLOCKED',
+            message: 'Apenas administradores globais podem remover contas de administrador.',
+          });
+          return;
+        }
+
         const { error: deleteErr } = await supabaseAdmin.auth.admin.deleteUser(targetUserId);
         if (deleteErr) {
           res.status(400).json({
@@ -2552,7 +2850,7 @@ exports.api = onRequest(
     // ═══════════════════════════════════════════════════════════════════════════
     if (requestPath.startsWith('/api/erp')) {
       try {
-        const ctx = await resolveCallerContext(req, supabaseAdmin);
+        const ctx = await resolveCallerContext(req, supabaseAdmin, { enforceIdleTimeout: true });
         if (ctx.errorStatus) {
           res.status(ctx.errorStatus).json({ error: ctx.errorCode });
           return;
@@ -2565,14 +2863,20 @@ exports.api = onRequest(
           hasModuleAction(ctx.profile, 'rh_funcionarios', 'pagamentos');
         const canRecibosVer = hasModuleAction(ctx.profile, 'rh_recibos', 'ver');
         const canDashValores = hasModuleAction(ctx.profile, 'dashboard', 'valores');
-        const canOpVer = hasModuleAction(ctx.profile, 'op_obras', 'ver') || canDashValores;
+        const canOpValores = hasModuleAction(ctx.profile, 'op_obras', 'valores');
+        const canOpVer = hasModuleAction(ctx.profile, 'op_obras', 'ver');
+        const canRhFat =
+          hasModuleAction(ctx.profile, 'rh_funcionarios', 'exames_medicos') ||
+          ctx.profile.nivel_acesso === 'administrador' ||
+          ctx.profile.nivel_acesso === 'rh';
+        const canRhCandidates = canAccessRecruitmentCandidates(ctx.profile);
 
         // ── GET /api/erp/bootstrap ───────────────────────────────────────────
         if (req.method === 'GET' && requestPath === '/api/erp/bootstrap') {
           const { data: snapshot, error: snapErr } = await supabaseAdmin.rpc('spark_erp_snapshot', {
             p_include_rh: canIncludeRh,
-            p_include_payslips: canRecibosVer || canDashValores,
-            p_include_projects: canOpVer,
+            p_include_payslips: canRecibosVer,
+            p_include_projects: canOpVer || canDashValores,
           });
 
           if (snapErr) {
@@ -2620,12 +2924,12 @@ exports.api = onRequest(
             }
           }
 
-          const candidates = canRhVer ? await loadCandidatesList(supabaseAdmin) : [];
+          const candidates = canRhCandidates ? await loadCandidatesList(supabaseAdmin) : [];
 
-          let resolvedMedicalExams = Array.isArray(snapshot?.employeeMedicalExams)
+          let resolvedMedicalExams = Array.isArray(snapshot?.employeeMedicalExams) && canRhFat
             ? snapshot.employeeMedicalExams
             : [];
-          if (canRhVer && !Array.isArray(snapshot?.employeeMedicalExams)) {
+          if (canRhFat && !Array.isArray(snapshot?.employeeMedicalExams)) {
             try {
               const { data: examRows } = await supabaseAdmin
                 .schema('rh')
@@ -2719,7 +3023,7 @@ exports.api = onRequest(
         // ── GET /api/erp/search?q=... (Pesquisa Global Conectada à Base de Dados) ─
         if (req.method === 'GET' && requestPath === '/api/erp/search') {
           const rawQuery = String(req.query?.q || '').trim();
-          const cleanQuery = rawQuery.replace(/[,()*%]/g, ' ').trim();
+          const cleanQuery = sanitizeSearchToken(rawQuery, 64);
           if (cleanQuery.length < 2) {
             res.status(200).json({ query: rawQuery, results: [] });
             return;
@@ -2727,6 +3031,12 @@ exports.api = onRequest(
 
           const pattern = `%${cleanQuery}%`;
           const canAdminUsers = hasModuleAction(ctx.profile, 'admin_utilizadores', 'ver');
+          const canSeeEmpPii =
+            ctx.profile.nivel_acesso === 'administrador' ||
+            ctx.profile.nivel_acesso === 'rh' ||
+            hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar') ||
+            hasModuleAction(ctx.profile, 'rh_funcionarios', 'ordenados') ||
+            hasModuleAction(ctx.profile, 'rh_funcionarios', 'pagamentos');
           const tasks = [];
           const results = [];
 
@@ -2749,7 +3059,9 @@ exports.api = onRequest(
                       targetId: f.codigo_interno || f.id,
                       title: f.nome_completo,
                       subtitle: `${f.cargo || 'Colaborador'} · ${f.departamento || 'Geral'}`,
-                      meta: [f.nif ? `NIF ${f.nif}` : '', f.telemovel || '', f.email || ''].filter(Boolean).join(' · '),
+                      meta: canSeeEmpPii
+                        ? [f.nif ? `NIF ${f.nif}` : '', f.telemovel || '', f.email || ''].filter(Boolean).join(' · ')
+                        : f.codigo_interno || '',
                       badge: String(f.estado || '').toLowerCase() === 'inativo' ? 'Inativo' : 'Ativo',
                       route: 'rh-funcionarios',
                     });
@@ -2862,7 +3174,7 @@ exports.api = onRequest(
             );
           }
 
-          if (canRecibosVer || canDashValores) {
+          if (canRecibosVer) {
             tasks.push(
               supabaseAdmin
                 .schema('rh')
@@ -2904,7 +3216,7 @@ exports.api = onRequest(
             );
           }
 
-          if (canDashValores || canOpVer || canRecibosVer) {
+          if (canDashValores || canOpValores) {
             tasks.push(
               supabaseAdmin
                 .schema('operacional')
@@ -2932,13 +3244,13 @@ exports.api = onRequest(
             );
           }
 
-          if (canRhVer) {
+          if (canRhCandidates) {
             tasks.push(
               supabaseAdmin
                 .schema('rh')
                 .from('candidaturas')
-                .select('codigo_candidatura, nome_completo, email, cargo_pretendido, estado')
-                .or(`nome_completo.ilike.${pattern},email.ilike.${pattern},cargo_pretendido.ilike.${pattern},codigo_candidatura.ilike.${pattern}`)
+                .select('codigo_candidatura, nome_completo, email, area_especialidade, estado')
+                .or(`nome_completo.ilike.${pattern},email.ilike.${pattern},area_especialidade.ilike.${pattern},codigo_candidatura.ilike.${pattern}`)
                 .limit(5)
                 .then(({ data }) => {
                   (data || []).forEach((c) => {
@@ -2948,7 +3260,7 @@ exports.api = onRequest(
                       id: c.codigo_candidatura,
                       targetId: c.codigo_candidatura,
                       title: c.nome_completo,
-                      subtitle: `${c.cargo_pretendido || 'Candidato'} · ${c.email || ''}`,
+                      subtitle: `${c.area_especialidade || 'Candidato'} · ${c.email || ''}`,
                       meta: c.codigo_candidatura,
                       badge: c.estado || 'Nova',
                       route: 'rh-candidaturas',
@@ -2970,31 +3282,19 @@ exports.api = onRequest(
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para adicionar funcionários.' });
             return;
           }
-          const rawEmp = req.body && typeof req.body === 'object' ? { ...req.body } : {};
-          if (!hasModuleAction(ctx.profile, 'rh_funcionarios', 'ordenados')) {
-            rawEmp.baseSalary = 0;
-            rawEmp.dailyRate = 0;
-            rawEmp.hourlyRate = 0;
-            rawEmp.mealAllowance = 0;
-            rawEmp.ssPercentage = 11;
-            rawEmp.offPayrollType = 'mensal';
-            rawEmp.offPayrollAmount = 0;
-            rawEmp.twelfths = 'Não';
-            rawEmp.twelfthsVacationManual = 0;
-            rawEmp.twelfthsChristmasManual = 0;
-          } else {
-            rawEmp.offPayrollType =
-              rawEmp.remunerationType === 'mensal'
-                ? 'mensal'
-                : rawEmp.offPayrollType === 'diaria'
-                  ? 'diaria'
-                  : 'mensal';
-            rawEmp.offPayrollAmount = Math.max(0, Number(rawEmp.offPayrollAmount) || 0);
-            rawEmp.twelfthsVacationManual =
-              rawEmp.twelfths === 'personalizado' ? Math.max(0, Number(rawEmp.twelfthsVacationManual) || 0) : 0;
-            rawEmp.twelfthsChristmasManual =
-              rawEmp.twelfths === 'personalizado' ? Math.max(0, Number(rawEmp.twelfthsChristmasManual) || 0) : 0;
+          const canEditSalary = hasModuleAction(ctx.profile, 'rh_funcionarios', 'ordenados');
+          const safeCode = sanitizeCode(req.body?.id);
+          if (safeCode && !hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar')) {
+            const existsId = await resolveRhEmployeeUuid(supabaseAdmin, safeCode);
+            if (existsId) {
+              res.status(409).json({
+                error: 'EMPLOYEE_ALREADY_EXISTS',
+                message: 'Já existe um colaborador registado com este código interno.',
+              });
+              return;
+            }
           }
+          const rawEmp = applyEmployeeSalaryRules(req.body, canEditSalary);
           const { data, error } = await supabaseAdmin.rpc('spark_erp_upsert_employee', {
             p_payload: rawEmp,
             p_actor: ctx.authUser.id,
@@ -3013,31 +3313,17 @@ exports.api = onRequest(
             acao: 'CRIAR_FUNCIONARIO',
             entidadeId: data?.id,
           });
-          res.status(201).json(
-            hasModuleAction(ctx.profile, 'rh_funcionarios', 'ordenados')
-              ? data
-              : {
-                  ...(data || {}),
-                  baseSalary: 0,
-                  dailyRate: 0,
-                  hourlyRate: 0,
-                  mealAllowance: 0,
-                  ssPercentage: 0,
-                  offPayrollType: 'mensal',
-                  offPayrollAmount: 0,
-                  twelfths: 'Não',
-                  twelfthsVacationManual: 0,
-                  twelfthsChristmasManual: 0,
-                  iban: '',
-                  _salaryRestricted: true,
-                }
-          );
+          res.status(201).json(canEditSalary ? data : redactEmployeeRecord(data || {}));
           return;
         }
 
         const empMatch = requestPath.match(/^\/api\/erp\/employees\/([^/]+)$/);
         if (empMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
-          const empCode = decodeURIComponent(empMatch[1]);
+          const empCode = sanitizeCode(decodeURIComponent(empMatch[1]));
+          if (!empCode) {
+            res.status(400).json({ error: 'INVALID_EMPLOYEE_CODE', message: 'Identificador de colaborador inválido.' });
+            return;
+          }
           if (req.method === 'PUT') {
             const canEditCadastro = hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar');
             const canEditSalary = hasModuleAction(ctx.profile, 'rh_funcionarios', 'ordenados');
@@ -3053,60 +3339,48 @@ exports.api = onRequest(
                 p_include_projects: false,
               });
               const existingEmp = (rhSnap?.employees || []).find((e) => e.id === empCode);
-              if (existingEmp) {
-                if (!canEditCadastro) {
-                  empPayload = {
-                    ...empPayload,
-                    name: existingEmp.name,
-                    role: existingEmp.role,
-                    department: existingEmp.department,
-                    nif: existingEmp.nif || '',
-                    niss: existingEmp.niss || '',
-                    cc: existingEmp.cc || '',
-                    phone: existingEmp.phone || '',
-                    email: existingEmp.email || '',
-                    address: existingEmp.address || '',
-                    contractType: existingEmp.contractType || 'Sem Termo',
-                    admissionDate: existingEmp.admissionDate || '',
-                    status: existingEmp.status || 'ativo',
-                    notes: existingEmp.notes || '',
-                  };
-                }
-                if (!canEditSalary) {
-                  empPayload = {
-                    ...empPayload,
-                    remunerationType: existingEmp.remunerationType || 'mensal',
-                    baseSalary: existingEmp.baseSalary ?? 0,
-                    dailyRate: existingEmp.dailyRate ?? 0,
-                    hourlyRate: existingEmp.hourlyRate ?? 0,
-                    ssPercentage: existingEmp.ssPercentage ?? 11,
-                    mealAllowance: existingEmp.mealAllowance ?? 0,
-                    offPayrollType: existingEmp.offPayrollType || 'mensal',
-                    offPayrollAmount: existingEmp.offPayrollAmount ?? 0,
-                    iban: existingEmp.iban || '',
-                    twelfths: existingEmp.twelfths || 'Não',
-                    twelfthsVacationManual: existingEmp.twelfthsVacationManual ?? 0,
-                    twelfthsChristmasManual: existingEmp.twelfthsChristmasManual ?? 0,
-                  };
-                }
+              if (!existingEmp) {
+                res.status(404).json({ error: 'EMPLOYEE_NOT_FOUND', message: 'Colaborador não encontrado.' });
+                return;
+              }
+              if (!canEditCadastro) {
+                empPayload = {
+                  ...empPayload,
+                  name: existingEmp.name,
+                  role: existingEmp.role,
+                  department: existingEmp.department,
+                  nif: existingEmp.nif || '',
+                  niss: existingEmp.niss || '',
+                  cc: existingEmp.cc || '',
+                  phone: existingEmp.phone || '',
+                  email: existingEmp.email || '',
+                  address: existingEmp.address || '',
+                  contractType: existingEmp.contractType || 'Sem Termo',
+                  admissionDate: existingEmp.admissionDate || '',
+                  status: existingEmp.status || 'ativo',
+                  notes: existingEmp.notes || '',
+                };
+              }
+              if (!canEditSalary) {
+                empPayload = {
+                  ...empPayload,
+                  remunerationType: existingEmp.remunerationType || 'mensal',
+                  baseSalary: existingEmp.baseSalary ?? 0,
+                  dailyRate: existingEmp.dailyRate ?? 0,
+                  hourlyRate: existingEmp.hourlyRate ?? 0,
+                  ssPercentage: existingEmp.ssPercentage ?? 11,
+                  mealAllowance: existingEmp.mealAllowance ?? 0,
+                  offPayrollType: existingEmp.offPayrollType || 'mensal',
+                  offPayrollAmount: existingEmp.offPayrollAmount ?? 0,
+                  iban: existingEmp.iban || '',
+                  twelfths: existingEmp.twelfths || 'Não',
+                  twelfthsVacationManual: existingEmp.twelfthsVacationManual ?? 0,
+                  twelfthsChristmasManual: existingEmp.twelfthsChristmasManual ?? 0,
+                };
               }
             }
             if (canEditSalary) {
-              empPayload.offPayrollType =
-                empPayload.remunerationType === 'mensal'
-                  ? 'mensal'
-                  : empPayload.offPayrollType === 'diaria'
-                    ? 'diaria'
-                    : 'mensal';
-              empPayload.offPayrollAmount = Math.max(0, Number(empPayload.offPayrollAmount) || 0);
-              empPayload.twelfthsVacationManual =
-                empPayload.twelfths === 'personalizado'
-                  ? Math.max(0, Number(empPayload.twelfthsVacationManual) || 0)
-                  : 0;
-              empPayload.twelfthsChristmasManual =
-                empPayload.twelfths === 'personalizado'
-                  ? Math.max(0, Number(empPayload.twelfthsChristmasManual) || 0)
-                  : 0;
+              empPayload = applyEmployeeSalaryRules(empPayload, true);
             }
             const { data, error } = await supabaseAdmin.rpc('spark_erp_upsert_employee', {
               p_payload: empPayload,
@@ -3126,46 +3400,23 @@ exports.api = onRequest(
               acao: 'EDITAR_FUNCIONARIO',
               entidadeId: empCode,
             });
-            res.status(200).json(
-              canEditSalary
-                ? data
-                : {
-                    ...(data || {}),
-                    baseSalary: 0,
-                    dailyRate: 0,
-                    hourlyRate: 0,
-                    mealAllowance: 0,
-                    ssPercentage: 0,
-                    offPayrollType: 'mensal',
-                    offPayrollAmount: 0,
-                    twelfths: 'Não',
-                    twelfthsVacationManual: 0,
-                    twelfthsChristmasManual: 0,
-                    iban: '',
-                    _salaryRestricted: true,
-                  }
-            );
+            res.status(200).json(canEditSalary ? data : redactEmployeeRecord(data || {}));
             return;
           }
 
           if (!hasModuleAction(ctx.profile, 'rh_funcionarios', 'excluir')) {
-            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para excluir funcionários.' });
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para eliminar funcionários.' });
             return;
           }
           let medicalExamPaths = [];
           try {
-            const { data: empRow } = await supabaseAdmin
-              .schema('rh')
-              .from('funcionarios')
-              .select('id')
-              .or(`codigo_interno.eq.${empCode},id.eq.${empCode}`)
-              .maybeSingle();
-            if (empRow?.id) {
+            const resolvedEmpUuid = await resolveRhEmployeeUuid(supabaseAdmin, empCode);
+            if (resolvedEmpUuid) {
               const { data: exRows } = await supabaseAdmin
                 .schema('rh')
                 .from('funcionarios_exames_medicos')
                 .select('caminho_storage')
-                .eq('funcionario_id', empRow.id);
+                .eq('funcionario_id', resolvedEmpUuid);
               medicalExamPaths = (exRows || []).map((r) => r.caminho_storage).filter(Boolean);
             }
           } catch {
@@ -3203,19 +3454,36 @@ exports.api = onRequest(
             return;
           }
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const satBonus = Math.max(0, Number(body.saturdayBonus) || 0);
+          if (!isValidISODate(body.dateISO)) {
+            res.status(400).json({ error: 'INVALID_DATE', message: 'Indique uma data válida no formato AAAA-MM-DD.' });
+            return;
+          }
+          const satBonusVal = normalizeFiniteMoney(body.saturdayBonus, { min: 0, max: 10000, fallback: 0 });
+          const hoursVal = normalizeFiniteMoney(body.hours, { min: 0, max: 24, fallback: 8 });
+          if (satBonusVal === null || hoursVal === null) {
+            res.status(400).json({ error: 'INVALID_ATTENDANCE_VALUE', message: 'Horas ou prémio de sábado inválidos.' });
+            return;
+          }
+          const canPayBonus =
+            hasModuleAction(ctx.profile, 'rh_funcionarios', 'pagamentos') ||
+            hasModuleAction(ctx.profile, 'rh_funcionarios', 'ordenados');
+          if (satBonusVal > 0 && !canPayBonus) {
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para atribuir prémios remuneratórios de sábado.' });
+            return;
+          }
+          const satBonus = canPayBonus ? satBonusVal : 0;
           const satTaxMode = body.saturdayTaxMode === 'recibo_ss' ? 'recibo_ss' : 'por_fora';
 
           if (body.action === 'mark_all_present') {
             let { error } = await supabaseAdmin.rpc('spark_erp_mark_all_present', {
-              p_date: body.dateISO,
+              p_date: String(body.dateISO).trim(),
               p_actor: ctx.authUser.id,
               p_saturday_bonus: satBonus,
               p_saturday_tax_mode: satTaxMode,
             });
             if (error && String(error.message || '').includes('spark_erp_mark_all_present')) {
               const fb = await supabaseAdmin.rpc('spark_erp_mark_all_present', {
-                p_date: body.dateISO,
+                p_date: String(body.dateISO).trim(),
                 p_actor: ctx.authUser.id,
               });
               error = fb.error;
@@ -3227,25 +3495,38 @@ exports.api = onRequest(
               });
               return;
             }
+            await writeAuditLog(supabaseAdmin, {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'rh.assiduidade',
+              acao: 'MARCAR_PRESENCAS_EM_LOTE',
+              entidadeId: String(body.dateISO).trim(),
+              detalhes: { saturdayBonus: satBonus, saturdayTaxMode: satTaxMode },
+            });
           } else {
+            const empCode = sanitizeCode(body.employeeId, 64);
+            if (!empCode) {
+              res.status(400).json({ error: 'MISSING_EMPLOYEE', message: 'Identificador de colaborador inválido.' });
+              return;
+            }
             let { error } = await supabaseAdmin.rpc('spark_erp_set_attendance', {
-              p_emp_code: body.employeeId,
-              p_date: body.dateISO,
-              p_status: body.status || '',
-              p_note: body.note || '',
+              p_emp_code: empCode,
+              p_date: String(body.dateISO).trim(),
+              p_status: cleanText(body.status || '', 32),
+              p_note: cleanText(body.note || '', 500),
               p_actor: ctx.authUser.id,
-              p_hours: body.hours !== undefined ? Number(body.hours) : 8,
+              p_hours: hoursVal,
               p_saturday_bonus: satBonus,
               p_saturday_tax_mode: satTaxMode,
             });
             if (error && String(error.message || '').includes('spark_erp_set_attendance')) {
               const fb = await supabaseAdmin.rpc('spark_erp_set_attendance', {
-                p_emp_code: body.employeeId,
-                p_date: body.dateISO,
-                p_status: body.status || '',
-                p_note: body.note || '',
+                p_emp_code: empCode,
+                p_date: String(body.dateISO).trim(),
+                p_status: cleanText(body.status || '', 32),
+                p_note: cleanText(body.note || '', 500),
                 p_actor: ctx.authUser.id,
-                p_hours: body.hours !== undefined ? Number(body.hours) : 8,
+                p_hours: hoursVal,
               });
               error = fb.error;
             }
@@ -3256,6 +3537,14 @@ exports.api = onRequest(
               });
               return;
             }
+            await writeAuditLog(supabaseAdmin, {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'rh.assiduidade',
+              acao: 'REGISTAR_ASSIDUIDADE',
+              entidadeId: `${empCode}:${String(body.dateISO).trim()}`,
+              detalhes: { status: cleanText(body.status || '', 32), hours: hoursVal, saturdayBonus: satBonus },
+            });
           }
           res.status(200).json({ ok: true });
           return;
@@ -3271,8 +3560,12 @@ exports.api = onRequest(
             return;
           }
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const openingBalance = Number(body.openingBalance) || 0;
-          const openingNote = String(body.openingNote || '').trim();
+          const openingBalance = normalizeFiniteMoney(body.openingBalance, { min: 0, max: 1e9, fallback: null });
+          if (openingBalance === null) {
+            res.status(400).json({ error: 'INVALID_AMOUNT', message: 'Indique um saldo inicial válido igual ou superior a € 0,00.' });
+            return;
+          }
+          const openingNote = cleanText(body.openingNote || '', 500);
           const { data, error } = await supabaseAdmin.rpc('spark_erp_set_cash_opening', {
             p_saldo: openingBalance,
             p_nota: openingNote || null,
@@ -3281,7 +3574,7 @@ exports.api = onRequest(
           if (error) {
             res.status(400).json({
               error: 'CASH_OPENING_ERROR',
-              message: formatUserSafeError(error, 'Execute a migração 11-sabados-caixa-relatorios.sql para guardar o saldo de abertura do caixa.', 'CASH_OPENING_ERROR'),
+              message: formatUserSafeError(error, 'Não foi possível guardar o saldo de abertura do caixa.', 'CASH_OPENING_ERROR'),
             });
             return;
           }
@@ -3306,8 +3599,28 @@ exports.api = onRequest(
             return;
           }
           const body = req.body && typeof req.body === 'object' ? req.body : {};
+          const amount = normalizeFiniteMoney(body.amount, { min: 0.01, max: 1e9, fallback: null });
+          const movDate = body.date ? String(body.date).trim() : new Date().toISOString().slice(0, 10);
+          if (amount === null || !isValidISODate(movDate)) {
+            res.status(400).json({ error: 'INVALID_CASH_MOVEMENT', message: 'Indique uma data válida e um valor superior a € 0,00.' });
+            return;
+          }
+          const allowedTaxModes = new Set(['geral', 'por_fora', 'recibo_ss', 'fatura', 'misto', 'adiantamento']);
+          const movPayload = {
+            id: sanitizeCode(body.id, 64) || `CX-${Date.now()}`,
+            type: body.type === 'entrada' ? 'entrada' : 'saida',
+            category: cleanText(body.category || 'Movimento Geral', 80),
+            date: movDate,
+            month: isValidYearMonth(body.month) ? String(body.month).trim() : movDate.slice(0, 7),
+            description: cleanText(body.description || 'Movimento de Caixa', 240),
+            amount,
+            taxMode: allowedTaxModes.has(body.taxMode) ? body.taxMode : 'geral',
+            projectId: sanitizeCode(body.projectId, 64) || '',
+            employeeId: sanitizeCode(body.employeeId, 64) || '',
+            notes: cleanText(body.notes || '', 500),
+          };
           const { data, error } = await supabaseAdmin.rpc('spark_erp_upsert_cash_movement', {
-            p_payload: body,
+            p_payload: movPayload,
             p_actor: ctx.authUser.id,
           });
           if (error) {
@@ -3322,8 +3635,8 @@ exports.api = onRequest(
             userEmail: ctx.authUser.email,
             modulo: 'tesouraria.caixa',
             acao: 'REGISTAR_MOVIMENTO_CAIXA',
-            entidadeId: data?.id || body.id,
-            detalhes: { type: body.type, category: body.category, amount: body.amount },
+            entidadeId: data?.id || movPayload.id,
+            detalhes: { type: movPayload.type, category: movPayload.category, amount },
           });
           res.status(201).json(data);
           return;
@@ -3338,7 +3651,11 @@ exports.api = onRequest(
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para eliminar movimentos de caixa.' });
             return;
           }
-          const movCode = decodeURIComponent(cashMatch[1]);
+          const movCode = sanitizeCode(decodeURIComponent(cashMatch[1]), 64);
+          if (!movCode) {
+            res.status(400).json({ error: 'INVALID_MOVEMENT_ID', message: 'Identificador de movimento inválido.' });
+            return;
+          }
           const { error } = await supabaseAdmin.rpc('spark_erp_delete_cash_movement', { p_code: movCode });
           if (error) {
             res.status(400).json({
@@ -3366,17 +3683,27 @@ exports.api = onRequest(
             return;
           }
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const empId = String(body.employeeId || '').trim();
-          const amount = Number(body.amount);
-          if (!empId || Number.isNaN(amount) || amount <= 0) {
+          const empId = sanitizeCode(body.employeeId, 64);
+          const amount = normalizeFiniteMoney(body.amount, { min: 0.01, max: 1e7, fallback: null });
+          const advDate = body.date ? String(body.date).trim() : new Date().toISOString().slice(0, 10);
+          const advMonth = body.month ? String(body.month).trim() : advDate.slice(0, 7);
+          if (!empId || amount === null || !isValidISODate(advDate) || !isValidYearMonth(advMonth)) {
             res.status(400).json({
               error: 'INVALID_ADVANCE_PAYLOAD',
-              message: 'Indique o funcionário e um valor de adiantamento superior a € 0,00.',
+              message: 'Indique o colaborador, uma data válida e um adiantamento superior a € 0,00.',
             });
             return;
           }
+          const advPayload = {
+            id: sanitizeCode(body.id, 64) || `ADT-${Date.now()}`,
+            employeeId: empId,
+            month: advMonth,
+            date: advDate,
+            amount,
+            notes: cleanText(body.notes || 'Adiantamento de ordenado', 500),
+          };
           const { data, error } = await supabaseAdmin.rpc('spark_erp_add_advance', {
-            p_payload: body,
+            p_payload: advPayload,
             p_actor: ctx.authUser.id,
           });
           if (error) {
@@ -3391,8 +3718,8 @@ exports.api = onRequest(
             userEmail: ctx.authUser.email,
             modulo: 'rh.adiantamentos',
             acao: 'ADIANTAMENTO_ORDENADO',
-            entidadeId: data?.id || empId,
-            detalhes: { employeeId: empId, month: body.month, amount },
+            entidadeId: data?.id || advPayload.id,
+            detalhes: { employeeId: empId, month: advMonth, amount },
           });
           res.status(201).json(data);
           return;
@@ -3405,7 +3732,11 @@ exports.api = onRequest(
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para remover adiantamentos.' });
             return;
           }
-          const advCode = decodeURIComponent(advMatch[1]);
+          const advCode = sanitizeCode(decodeURIComponent(advMatch[1]), 64);
+          if (!advCode) {
+            res.status(400).json({ error: 'INVALID_ADVANCE_ID', message: 'Identificador de adiantamento inválido.' });
+            return;
+          }
           const { error } = await supabaseAdmin.rpc('spark_erp_delete_advance', { p_code: advCode });
           if (error) {
             res.status(400).json({
@@ -3435,52 +3766,33 @@ exports.api = onRequest(
             return;
           }
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const employeeId = String(body.employeeId || '').trim();
-          const title = String(body.title || 'Contrato de Trabalho').trim();
+          const employeeId = sanitizeCode(body.employeeId, 64);
+          const title = cleanText(body.title || 'Contrato de Trabalho', 200);
           if (!employeeId) {
             res.status(400).json({ error: 'MISSING_EMPLOYEE', message: 'Indique o funcionário associado ao contrato.' });
             return;
           }
 
-          const ctrCode = String(body.id || `CTRF-${Date.now()}`);
+          const ctrCode = sanitizeCode(body.id, 64) || `CTRF-${Date.now()}`;
           let storagePath = null;
-          let uploadedBucketPath = null;
           let fileName = null;
           let mime = null;
           let fileSize = 0;
 
-          const rawB64 = String(body.fileBase64 || '');
-          if (rawB64) {
-            const fileBuffer = Buffer.from(rawB64, 'base64');
-            if (fileBuffer.length > 10 * 1024 * 1024) {
-              res.status(400).json({ error: 'FILE_TOO_LARGE', message: 'O PDF/ficheiro do contrato excede o limite de 10 MB.' });
+          if (body.fileBase64) {
+            const uploaded = await processAndUploadStorageFile(supabaseAdmin, {
+              bucket: 'contratos-funcionarios',
+              folderParts: [employeeId],
+              recordCode: ctrCode,
+              rawBase64: body.fileBase64,
+              fileName: body.fileName || `${ctrCode}.pdf`,
+              formatUserSafeError,
+            });
+            if (uploaded.errorCode) {
+              res.status(uploaded.errorStatus).json({ error: uploaded.errorCode, message: uploaded.message });
               return;
             }
-            mime = String(body.fileType || 'application/pdf');
-            const allowedMime = mime === 'application/pdf' || mime.startsWith('image/');
-            if (!allowedMime) {
-              res.status(400).json({ error: 'INVALID_MIME', message: 'Apenas ficheiros PDF ou imagem são permitidos.' });
-              return;
-            }
-
-            const safeEmp = employeeId.replace(/[^a-zA-Z0-9._-]/g, '_');
-            const safeName = String(body.fileName || `${ctrCode}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
-            storagePath = `${safeEmp}/${ctrCode}_${safeName}`;
-            fileName = String(body.fileName || safeName);
-            fileSize = fileBuffer.length;
-
-            const { error: uploadErr } = await supabaseAdmin.storage
-              .from('contratos-funcionarios')
-              .upload(storagePath, fileBuffer, { contentType: mime, upsert: true });
-
-            if (uploadErr) {
-              res.status(400).json({
-                error: 'STORAGE_UPLOAD_ERROR',
-                message: formatUserSafeError(uploadErr, 'Não foi possível guardar o ficheiro selecionado.', 'STORAGE_UPLOAD_ERROR'),
-              });
-              return;
-            }
-            uploadedBucketPath = storagePath;
+            ({ storagePath, fileName, mime, fileSize } = uploaded);
           }
 
           const { data: metaRow, error: dbErr } = await supabaseAdmin.rpc('spark_erp_upsert_employee_contract', {
@@ -3488,9 +3800,9 @@ exports.api = onRequest(
               id: ctrCode,
               employeeId,
               title,
-              contractType: body.contractType || 'Sem Termo',
-              contractDate: body.contractDate || null,
-              notes: body.notes || '',
+              contractType: cleanText(body.contractType || 'Sem Termo', 80),
+              contractDate: isValidISODate(body.contractDate) ? String(body.contractDate).trim() : null,
+              notes: cleanText(body.notes || '', 800),
               fileName,
               fileType: mime,
               fileSize,
@@ -3500,8 +3812,8 @@ exports.api = onRequest(
           });
 
           if (dbErr) {
-            if (uploadedBucketPath) {
-              await supabaseAdmin.storage.from('contratos-funcionarios').remove([uploadedBucketPath]).catch(() => {});
+            if (storagePath) {
+              await supabaseAdmin.storage.from('contratos-funcionarios').remove([storagePath]).catch(() => {});
             }
             res.status(400).json({
               error: 'EMP_CONTRACT_SAVE_ERROR',
@@ -3525,32 +3837,41 @@ exports.api = onRequest(
 
         const empCtrFileMatch = requestPath.match(/^\/api\/erp\/employee-contracts\/([^/]+)\/file$/);
         if (empCtrFileMatch && req.method === 'GET') {
-          if (!canRhVer) {
+          const canReadContracts =
+            canRhVer &&
+            (hasModuleAction(ctx.profile, 'rh_funcionarios', 'ordenados') ||
+              hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar') ||
+              hasModuleAction(ctx.profile, 'rh_funcionarios', 'criar'));
+          if (!canReadContracts) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para visualizar contratos de funcionários.' });
             return;
           }
-          const ctrCode = decodeURIComponent(empCtrFileMatch[1]);
+          const ctrCode = sanitizeCode(decodeURIComponent(empCtrFileMatch[1]), 64);
+          if (!ctrCode) {
+            res.status(400).json({ error: 'INVALID_CONTRACT_ID', message: 'Identificador de contrato inválido.' });
+            return;
+          }
           const { data: meta, error: metaErr } = await supabaseAdmin.rpc('spark_erp_get_employee_contract_file', {
             p_code: ctrCode,
           });
-          if (metaErr || !meta?.storagePath) {
-            res.status(404).json({ error: 'CONTRACT_FILE_NOT_FOUND', message: 'PDF do contrato não encontrado.' });
+          if (metaErr) {
+            res.status(404).json({ error: 'CONTRACT_FILE_NOT_FOUND', message: 'Documento do contrato não encontrado.' });
             return;
           }
-          const { data: fileBlob, error: dlErr } = await supabaseAdmin.storage
-            .from('contratos-funcionarios')
-            .download(meta.storagePath);
-          if (dlErr || !fileBlob) {
-            res.status(404).json({ error: 'STORAGE_READ_ERROR', message: 'Não foi possível transferir o contrato.' });
-            return;
-          }
-          const arrayBuf = await fileBlob.arrayBuffer();
-          res.status(200).json({
-            id: meta.id,
-            name: meta.fileName,
-            type: meta.fileType,
-            size: meta.fileSize || arrayBuf.byteLength,
-            base64: Buffer.from(arrayBuf).toString('base64'),
+          await sendStorageFileDownload(supabaseAdmin, res, {
+            bucket: 'contratos-funcionarios',
+            meta,
+            notFoundCode: 'CONTRACT_FILE_NOT_FOUND',
+            notFoundMsg: 'Documento do contrato não encontrado.',
+            readErrorMsg: 'Não foi possível transferir o contrato.',
+            auditContext: {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'rh.contratos',
+              acao: 'DESCARREGAR_CONTRATO_FUNCIONARIO',
+              entidadeId: ctrCode,
+            },
+            writeAuditLog,
           });
           return;
         }
@@ -3564,7 +3885,11 @@ exports.api = onRequest(
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para remover contratos de funcionários.' });
             return;
           }
-          const ctrCode = decodeURIComponent(empCtrMatch[1]);
+          const ctrCode = sanitizeCode(decodeURIComponent(empCtrMatch[1]), 64);
+          if (!ctrCode) {
+            res.status(400).json({ error: 'INVALID_CONTRACT_ID', message: 'Identificador de contrato inválido.' });
+            return;
+          }
           const { data: removedPath, error: delErr } = await supabaseAdmin.rpc('spark_erp_delete_employee_contract', {
             p_code: ctrCode,
           });
@@ -3595,12 +3920,29 @@ exports.api = onRequest(
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para emitir vencimentos.' });
             return;
           }
+          const body = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+          const empCode = sanitizeCode(body.employeeId, 64);
+          if (!empCode || (body.month && !isValidYearMonth(body.month))) {
+            res.status(400).json({ error: 'INVALID_PAYSLIP_PAYLOAD', message: 'Indique o colaborador e um mês válido (AAAA-MM).' });
+            return;
+          }
+          for (const key of ['baseSalary', 'grossSalary', 'netSalary', 'offPayroll', 'mealAllowanceTotal', 'ssDiscount', 'irsDiscount', 'advancesDiscount']) {
+            if (body[key] !== undefined && body[key] !== null && body[key] !== '') {
+              const parsed = normalizeFiniteMoney(body[key], { min: 0, max: 1e7, fallback: null });
+              if (parsed === null) {
+                res.status(400).json({ error: 'INVALID_PAYSLIP_AMOUNT', message: 'Um ou mais valores do recibo de vencimento são inválidos.' });
+                return;
+              }
+              body[key] = parsed;
+            }
+          }
+          body.employeeId = empCode;
           let { data, error } = await supabaseAdmin.rpc('spark_erp_upsert_payslip', {
-            p_payload: req.body || {},
+            p_payload: body,
             p_actor: ctx.authUser.id,
           });
           if (error && isOnConflictConstraintError(error)) {
-            const fb = await upsertPayslipFallback(supabaseAdmin, req.body || {}, ctx.authUser.id);
+            const fb = await upsertPayslipFallback(supabaseAdmin, body, ctx.authUser.id);
             data = fb.data;
             error = fb.error;
           }
@@ -3624,20 +3966,39 @@ exports.api = onRequest(
 
         const payMatch = requestPath.match(/^\/api\/erp\/payslips\/([^/]+)$/);
         if (payMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
-          const payCode = decodeURIComponent(payMatch[1]);
+          const payCode = sanitizeCode(decodeURIComponent(payMatch[1]), 64);
+          if (!payCode) {
+            res.status(400).json({ error: 'INVALID_PAYSLIP_ID', message: 'Identificador de vencimento inválido.' });
+            return;
+          }
           if (req.method === 'PUT') {
             if (!hasModuleAction(ctx.profile, 'rh_recibos', 'emitir')) {
               res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para editar vencimentos.' });
               return;
             }
+            const body = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+            if (body.month && !isValidYearMonth(body.month)) {
+              res.status(400).json({ error: 'INVALID_MONTH', message: 'Formato de mês inválido.' });
+              return;
+            }
+            for (const key of ['baseSalary', 'grossSalary', 'netSalary', 'offPayroll', 'mealAllowanceTotal', 'ssDiscount', 'irsDiscount', 'advancesDiscount']) {
+              if (body[key] !== undefined && body[key] !== null && body[key] !== '') {
+                const parsed = normalizeFiniteMoney(body[key], { min: 0, max: 1e7, fallback: null });
+                if (parsed === null) {
+                  res.status(400).json({ error: 'INVALID_PAYSLIP_AMOUNT', message: 'Um ou mais valores do recibo de vencimento são inválidos.' });
+                  return;
+                }
+                body[key] = parsed;
+              }
+            }
             let { data, error } = await supabaseAdmin.rpc('spark_erp_upsert_payslip', {
-              p_payload: { ...(req.body || {}), id: payCode },
+              p_payload: { ...body, id: payCode },
               p_actor: ctx.authUser.id,
             });
             if (error && isOnConflictConstraintError(error)) {
               const fb = await upsertPayslipFallback(
                 supabaseAdmin,
-                { ...(req.body || {}), id: payCode },
+                { ...body, id: payCode },
                 ctx.authUser.id
               );
               data = fb.data;
@@ -3650,12 +4011,19 @@ exports.api = onRequest(
               });
               return;
             }
+            await writeAuditLog(supabaseAdmin, {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'rh.recibos',
+              acao: 'EDITAR_VENCIMENTO',
+              entidadeId: payCode,
+            });
             res.status(200).json(data);
             return;
           }
 
           if (!hasModuleAction(ctx.profile, 'rh_recibos', 'excluir')) {
-            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para excluir vencimentos.' });
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para eliminar vencimentos.' });
             return;
           }
           const { error } = await supabaseAdmin.rpc('spark_erp_delete_payslip', { p_code: payCode });
@@ -3677,57 +4045,42 @@ exports.api = onRequest(
           return;
         }
 
-        // ── ANEXOS DE RECIBOS (Storage Privado + rh.recibos_anexados) ────────
+        // ── ANEXOS DE RECIBOS (Arquivo Privado + rh.recibos_anexados) ────────
         if (req.method === 'POST' && requestPath === '/api/erp/attachments') {
           if (!hasModuleAction(ctx.profile, 'rh_recibos', 'anexar')) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para anexar recibos.' });
             return;
           }
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const rawB64 = String(body.fileBase64 || '');
-          if (!rawB64) {
-            res.status(400).json({ error: 'MISSING_FILE_DATA', message: 'Ficheiro em falta.' });
+          const employeeId = sanitizeCode(body.employeeId, 64);
+          const month = isValidYearMonth(body.month) ? String(body.month).trim() : '';
+          if (!employeeId || !month) {
+            res.status(400).json({ error: 'INVALID_ATTACHMENT_PAYLOAD', message: 'Indique o colaborador e um mês válido (AAAA-MM).' });
             return;
           }
-
-          const fileBuffer = Buffer.from(rawB64, 'base64');
-          if (fileBuffer.length > 10 * 1024 * 1024) {
-            res.status(400).json({ error: 'FILE_TOO_LARGE', message: 'O ficheiro excede o limite de 10 MB.' });
-            return;
-          }
-
-          const mime = String(body.fileType || 'application/pdf');
-          const allowedMime = mime === 'application/pdf' || mime.startsWith('image/');
-          if (!allowedMime) {
-            res.status(400).json({ error: 'INVALID_MIME', message: 'Apenas ficheiros PDF ou imagem são permitidos.' });
-            return;
-          }
-
-          const safeName = String(body.fileName || 'recibo.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
-          const fileCode = String(body.id || `ATT-${Date.now()}`);
-          const storagePath = `${body.employeeId}/${body.month}/${fileCode}_${safeName}`;
-
-          const { error: uploadErr } = await supabaseAdmin.storage
-            .from('recibos-vencimentos')
-            .upload(storagePath, fileBuffer, { contentType: mime, upsert: true });
-
-          if (uploadErr) {
-            res.status(400).json({
-              error: 'STORAGE_UPLOAD_ERROR',
-              message: formatUserSafeError(uploadErr, 'Não foi possível enviar o ficheiro selecionado.', 'ATTACHMENT_UPLOAD_ERROR'),
-            });
+          const fileCode = sanitizeCode(body.id, 64) || `ATT-${Date.now()}`;
+          const uploaded = await processAndUploadStorageFile(supabaseAdmin, {
+            bucket: 'recibos-vencimentos',
+            folderParts: [employeeId, month],
+            recordCode: fileCode,
+            rawBase64: body.fileBase64,
+            fileName: body.fileName || 'recibo.pdf',
+            formatUserSafeError,
+          });
+          if (uploaded.errorCode) {
+            res.status(uploaded.errorStatus).json({ error: uploaded.errorCode, message: uploaded.message });
             return;
           }
 
           const attachmentPayload = {
             id: fileCode,
-            employeeId: body.employeeId,
-            month: body.month,
-            payslipId: body.payslipId || null,
-            fileName: body.fileName || safeName,
-            fileType: mime,
-            fileSize: fileBuffer.length,
-            storagePath,
+            employeeId,
+            month,
+            payslipId: sanitizeCode(body.payslipId, 64) || null,
+            fileName: uploaded.fileName,
+            fileType: uploaded.mime,
+            fileSize: uploaded.fileSize,
+            storagePath: uploaded.storagePath,
           };
 
           let { data: metaRow, error: dbErr } = await supabaseAdmin.rpc('spark_erp_add_attachment', {
@@ -3742,7 +4095,7 @@ exports.api = onRequest(
           }
 
           if (dbErr) {
-            await supabaseAdmin.storage.from('recibos-vencimentos').remove([storagePath]).catch(() => {});
+            await supabaseAdmin.storage.from('recibos-vencimentos').remove([uploaded.storagePath]).catch(() => {});
             res.status(400).json({
               error: 'ATTACHMENT_META_ERROR',
               message: formatUserSafeError(dbErr, 'Não foi possível anexar o recibo na base de dados.', 'ATTACHMENT_META_ERROR'),
@@ -3756,7 +4109,7 @@ exports.api = onRequest(
             modulo: 'rh.recibos',
             acao: 'ANEXAR_RECIBO',
             entidadeId: fileCode,
-            detalhes: { employeeId: body.employeeId, month: body.month, fileName: body.fileName },
+            detalhes: { employeeId, month, fileName: uploaded.fileName },
           });
 
           res.status(201).json(metaRow);
@@ -3765,7 +4118,11 @@ exports.api = onRequest(
 
         const attMatch = requestPath.match(/^\/api\/erp\/attachments\/([^/]+)$/);
         if (attMatch && (req.method === 'GET' || req.method === 'DELETE')) {
-          const attCode = decodeURIComponent(attMatch[1]);
+          const attCode = sanitizeCode(decodeURIComponent(attMatch[1]), 64);
+          if (!attCode) {
+            res.status(400).json({ error: 'INVALID_ATTACHMENT_ID', message: 'Identificador de anexo inválido.' });
+            return;
+          }
           if (req.method === 'GET') {
             if (!canRecibosVer) {
               res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para visualizar recibos.' });
@@ -3774,24 +4131,24 @@ exports.api = onRequest(
             const { data: meta, error: metaErr } = await supabaseAdmin.rpc('spark_erp_get_attachment', {
               p_code: attCode,
             });
-            if (metaErr || !meta?.storagePath) {
+            if (metaErr) {
               res.status(404).json({ error: 'ATTACHMENT_NOT_FOUND', message: 'Ficheiro não encontrado.' });
               return;
             }
-            const { data: fileBlob, error: dlErr } = await supabaseAdmin.storage
-              .from('recibos-vencimentos')
-              .download(meta.storagePath);
-            if (dlErr || !fileBlob) {
-              res.status(404).json({ error: 'STORAGE_READ_ERROR', message: 'Não foi possível transferir o ficheiro.' });
-              return;
-            }
-            const arrayBuf = await fileBlob.arrayBuffer();
-            res.status(200).json({
-              id: meta.id,
-              name: meta.fileName,
-              type: meta.fileType,
-              size: meta.fileSize || arrayBuf.byteLength,
-              base64: Buffer.from(arrayBuf).toString('base64'),
+            await sendStorageFileDownload(supabaseAdmin, res, {
+              bucket: 'recibos-vencimentos',
+              meta,
+              notFoundCode: 'ATTACHMENT_NOT_FOUND',
+              notFoundMsg: 'Ficheiro não encontrado.',
+              readErrorMsg: 'Não foi possível transferir o ficheiro.',
+              auditContext: {
+                userId: ctx.authUser.id,
+                userEmail: ctx.authUser.email,
+                modulo: 'rh.recibos',
+                acao: 'DESCARREGAR_ANEXO_RECIBO',
+                entidadeId: attCode,
+              },
+              writeAuditLog,
             });
             return;
           }
@@ -3827,11 +4184,43 @@ exports.api = onRequest(
         // ── OBRAS, ORÇAMENTOS & PAGAMENTOS (POST / PUT / DELETE) ─────────────
         if (req.method === 'POST' && requestPath === '/api/erp/projects') {
           if (!hasModuleAction(ctx.profile, 'op_obras', 'criar')) {
-            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para cadastrar obras.' });
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para registar obras.' });
             return;
           }
+          let projPayload = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+          const reqCode = sanitizeCode(projPayload.code || projPayload.id, 64);
+          if (reqCode) {
+            const { data: dupRow } = await supabaseAdmin
+              .schema('operacional')
+              .from('obras')
+              .select('codigo_obra')
+              .eq('codigo_obra', reqCode)
+              .limit(1)
+              .maybeSingle();
+            if (dupRow && !hasModuleAction(ctx.profile, 'op_obras', 'editar')) {
+              res.status(409).json({
+                error: 'PROJECT_ALREADY_EXISTS',
+                message: 'Já existe uma obra com esse código. Não tem permissão para a editar.',
+              });
+              return;
+            }
+          }
+          const canEditValores = canOpValores;
+          const canEditBudgets = canEditValores && hasModuleAction(ctx.profile, 'op_obras', 'orcamentos');
+          const canEditPayments = canEditValores && hasModuleAction(ctx.profile, 'op_obras', 'pagamentos');
+          if (!canEditBudgets) {
+            projPayload = {
+              ...projPayload,
+              manualBudgetCap: 0,
+              dailyRatePerWorker: 0,
+              budget: { vatRate: 23, contingencyPct: 0, items: [] },
+            };
+          }
+          if (!canEditPayments) {
+            projPayload = { ...projPayload, payments: [] };
+          }
           const { data, error } = await supabaseAdmin.rpc('spark_erp_upsert_project', {
-            p_payload: req.body || {},
+            p_payload: projPayload,
             p_actor: ctx.authUser.id,
           });
           if (error) {
@@ -3848,49 +4237,70 @@ exports.api = onRequest(
             acao: 'CRIAR_OBRA',
             entidadeId: data?.id,
           });
-          res.status(201).json(data);
+          res.status(201).json(
+            canEditValores
+              ? data
+              : { ...(data || {}), manualBudgetCap: 0, dailyRatePerWorker: 0, budget: { vatRate: 0, contingencyPct: 0, items: [] }, payments: [], _valuesRestricted: true }
+          );
           return;
         }
 
         const projMatch = requestPath.match(/^\/api\/erp\/projects\/([^/]+)$/);
         if (projMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
-          const projCode = decodeURIComponent(projMatch[1]);
+          const projCode = sanitizeCode(decodeURIComponent(projMatch[1]), 64);
+          if (!projCode) {
+            res.status(400).json({ error: 'INVALID_PROJECT_ID', message: 'Identificador de obra inválido.' });
+            return;
+          }
           if (req.method === 'PUT') {
             let body = req.body && typeof req.body === 'object' ? { ...req.body } : {};
             const keys = Object.keys(body);
             const paymentsOnly = keys.length === 1 && keys[0] === 'payments';
-            const canSeeOpValues = hasModuleAction(ctx.profile, 'op_obras', 'valores');
-            const allowed = paymentsOnly
-              ? canSeeOpValues &&
-                (hasModuleAction(ctx.profile, 'op_obras', 'pagamentos') ||
-                  hasModuleAction(ctx.profile, 'op_obras', 'editar'))
-              : hasModuleAction(ctx.profile, 'op_obras', 'editar');
+            const canEditOp = hasModuleAction(ctx.profile, 'op_obras', 'editar');
+            const canEditPayments =
+              canOpValores &&
+              (hasModuleAction(ctx.profile, 'op_obras', 'pagamentos') || canEditOp);
+            const canEditBudgets =
+              canOpValores &&
+              (hasModuleAction(ctx.profile, 'op_obras', 'orcamentos') || canEditOp);
+            const allowed = paymentsOnly ? canEditPayments : canEditOp;
 
             if (!allowed) {
               res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para atualizar esta obra.' });
               return;
             }
-            if (!canSeeOpValues) {
-              const { data: opSnap } = await supabaseAdmin.rpc('spark_erp_snapshot', {
-                p_include_rh: false,
-                p_include_payslips: false,
-                p_include_projects: true,
-              });
-              const existingProj = (opSnap?.projects || []).find(
-                (p) => p.id === projCode || p.code === projCode
-              );
-              if (existingProj) {
-                body = {
-                  ...body,
-                  manualBudgetCap: existingProj.manualBudgetCap ?? 0,
-                  dailyRatePerWorker: existingProj.dailyRatePerWorker ?? 0,
-                  budget: existingProj.budget || { vatRate: 23, contingencyPct: 0, items: [] },
-                  payments: existingProj.payments || [],
-                };
-              }
+            const { data: opSnap, error: snapErr } = await supabaseAdmin.rpc('spark_erp_snapshot', {
+              p_include_rh: false,
+              p_include_payslips: false,
+              p_include_projects: true,
+            });
+            if (snapErr) {
+              res.status(500).json({ error: 'ERP_DB_READ_ERROR', message: 'Não foi possível validar os dados da obra.' });
+              return;
+            }
+            const existingProj = (opSnap?.projects || []).find(
+              (p) => p.id === projCode || p.code === projCode
+            );
+            if (!existingProj) {
+              res.status(404).json({ error: 'PROJECT_NOT_FOUND', message: 'Obra não encontrada.' });
+              return;
+            }
+            if (!canOpValores || !canEditBudgets) {
+              body = {
+                ...body,
+                manualBudgetCap: existingProj.manualBudgetCap ?? 0,
+                dailyRatePerWorker: existingProj.dailyRatePerWorker ?? 0,
+                budget: existingProj.budget || { vatRate: 23, contingencyPct: 0, items: [] },
+              };
+            }
+            if (!paymentsOnly && (!canOpValores || !canEditPayments)) {
+              body = {
+                ...body,
+                payments: existingProj.payments || [],
+              };
             }
             const { data, error } = await supabaseAdmin.rpc('spark_erp_upsert_project', {
-              p_payload: { ...body, code: body.code || projCode, id: projCode },
+              p_payload: { ...body, code: existingProj.code || projCode, id: projCode },
               p_actor: ctx.authUser.id,
             });
             if (error) {
@@ -3908,7 +4318,7 @@ exports.api = onRequest(
               entidadeId: projCode,
             });
             res.status(200).json(
-              canSeeOpValues
+              canOpValores
                 ? data
                 : { ...(data || {}), manualBudgetCap: 0, dailyRatePerWorker: 0, budget: { vatRate: 0, contingencyPct: 0, items: [] }, payments: [], _valuesRestricted: true }
             );
@@ -3916,14 +4326,14 @@ exports.api = onRequest(
           }
 
           if (!hasModuleAction(ctx.profile, 'op_obras', 'excluir')) {
-            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para excluir obras.' });
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para eliminar obras.' });
             return;
           }
           const { error } = await supabaseAdmin.rpc('spark_erp_delete_project', { p_code: projCode });
           if (error) {
             res.status(400).json({
               error: 'PROJECT_DELETE_ERROR',
-              message: formatUserSafeError(error, 'Não foi possível excluir a obra da base de dados.', 'PROJECT_DELETE_ERROR'),
+              message: formatUserSafeError(error, 'Não foi possível eliminar a obra da base de dados.', 'PROJECT_DELETE_ERROR'),
             });
             return;
           }
@@ -3946,58 +4356,39 @@ exports.api = onRequest(
           }
 
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const projectId = String(body.projectId || '').trim();
-          const supplier = String(body.supplier || '').trim();
-          const invoiceNumber = String(body.invoiceNumber || '').trim();
-          const amount = Number(body.amount);
+          const projectId = sanitizeCode(body.projectId, 64);
+          const supplier = cleanText(body.supplier || '', 180);
+          const invoiceNumber = cleanText(body.invoiceNumber || '', 80);
+          const amount = normalizeFiniteMoney(body.amount, { min: 0, max: 1e9, fallback: null });
 
-          if (!projectId || !supplier || !invoiceNumber || Number.isNaN(amount) || amount < 0) {
+          if (!projectId || !supplier || !invoiceNumber || amount === null) {
             res.status(400).json({
               error: 'INVALID_INVOICE_PAYLOAD',
-              message: 'Preencha obra, fornecedor, número da fatura e valor válido.',
+              message: 'Preencha obra, fornecedor, número da fatura e um valor válido.',
             });
             return;
           }
 
-          const invCode = String(body.id || `FAT-${Date.now()}`);
+          const invCode = sanitizeCode(body.id, 64) || `FAT-${Date.now()}`;
           let storagePath = null;
-          let uploadedBucketPath = null;
           let fileName = null;
           let mime = null;
           let fileSize = 0;
 
-          const rawB64 = String(body.fileBase64 || '');
-          if (rawB64) {
-            const fileBuffer = Buffer.from(rawB64, 'base64');
-            if (fileBuffer.length > 10 * 1024 * 1024) {
-              res.status(400).json({ error: 'FILE_TOO_LARGE', message: 'O PDF/ficheiro excede o limite de 10 MB.' });
+          if (body.fileBase64) {
+            const uploaded = await processAndUploadStorageFile(supabaseAdmin, {
+              bucket: 'faturas-obras',
+              folderParts: [projectId],
+              recordCode: invCode,
+              rawBase64: body.fileBase64,
+              fileName: body.fileName || `${invoiceNumber}.pdf`,
+              formatUserSafeError,
+            });
+            if (uploaded.errorCode) {
+              res.status(uploaded.errorStatus).json({ error: uploaded.errorCode, message: uploaded.message });
               return;
             }
-            mime = String(body.fileType || 'application/pdf');
-            const allowedMime = mime === 'application/pdf' || mime.startsWith('image/');
-            if (!allowedMime) {
-              res.status(400).json({ error: 'INVALID_MIME', message: 'Apenas ficheiros PDF ou imagem são permitidos.' });
-              return;
-            }
-
-            const safeProj = projectId.replace(/[^a-zA-Z0-9._-]/g, '_');
-            const safeName = String(body.fileName || `${invoiceNumber}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
-            storagePath = `${safeProj}/${invCode}_${safeName}`;
-            fileName = String(body.fileName || safeName);
-            fileSize = fileBuffer.length;
-
-            const { error: uploadErr } = await supabaseAdmin.storage
-              .from('faturas-obras')
-              .upload(storagePath, fileBuffer, { contentType: mime, upsert: true });
-
-            if (uploadErr) {
-              res.status(400).json({
-                error: 'STORAGE_UPLOAD_ERROR',
-                message: formatUserSafeError(uploadErr, 'Não foi possível guardar o ficheiro selecionado.', 'STORAGE_UPLOAD_ERROR'),
-              });
-              return;
-            }
-            uploadedBucketPath = storagePath;
+            ({ storagePath, fileName, mime, fileSize } = uploaded);
           }
 
           const { data: metaRow, error: dbErr } = await supabaseAdmin.rpc('spark_erp_upsert_invoice', {
@@ -4006,11 +4397,11 @@ exports.api = onRequest(
               projectId,
               invoiceNumber,
               supplier,
-              supplierNif: body.supplierNif || '',
-              category: body.category || 'Materiais de Construção',
-              invoiceDate: body.invoiceDate || null,
+              supplierNif: cleanText(body.supplierNif || '', 30),
+              category: cleanText(body.category || 'Materiais de Construção', 100),
+              invoiceDate: isValidISODate(body.invoiceDate) ? String(body.invoiceDate).trim() : null,
               amount,
-              notes: body.notes || '',
+              notes: cleanText(body.notes || '', 800),
               fileName,
               fileType: mime,
               fileSize,
@@ -4020,8 +4411,8 @@ exports.api = onRequest(
           });
 
           if (dbErr) {
-            if (uploadedBucketPath) {
-              await supabaseAdmin.storage.from('faturas-obras').remove([uploadedBucketPath]).catch(() => {});
+            if (storagePath) {
+              await supabaseAdmin.storage.from('faturas-obras').remove([storagePath]).catch(() => {});
             }
             res.status(400).json({
               error: 'INVOICE_SAVE_ERROR',
@@ -4051,32 +4442,36 @@ exports.api = onRequest(
 
         const invFileMatch = requestPath.match(/^\/api\/erp\/project-invoices\/([^/]+)\/file$/);
         if (invFileMatch && req.method === 'GET') {
-          if (!canOpVer || !hasModuleAction(ctx.profile, 'op_obras', 'valores')) {
+          if (!canOpVer || !canOpValores) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para visualizar valores ou faturas de obras.' });
             return;
           }
-          const invCode = decodeURIComponent(invFileMatch[1]);
+          const invCode = sanitizeCode(decodeURIComponent(invFileMatch[1]), 64);
+          if (!invCode) {
+            res.status(400).json({ error: 'INVALID_INVOICE_ID', message: 'Identificador de fatura inválido.' });
+            return;
+          }
           const { data: meta, error: metaErr } = await supabaseAdmin.rpc('spark_erp_get_invoice_file', {
             p_code: invCode,
           });
-          if (metaErr || !meta?.storagePath) {
-            res.status(404).json({ error: 'INVOICE_FILE_NOT_FOUND', message: 'PDF da fatura não encontrado.' });
+          if (metaErr) {
+            res.status(404).json({ error: 'INVOICE_FILE_NOT_FOUND', message: 'Documento da fatura não encontrado.' });
             return;
           }
-          const { data: fileBlob, error: dlErr } = await supabaseAdmin.storage
-            .from('faturas-obras')
-            .download(meta.storagePath);
-          if (dlErr || !fileBlob) {
-            res.status(404).json({ error: 'STORAGE_READ_ERROR', message: 'Não foi possível transferir o ficheiro da fatura.' });
-            return;
-          }
-          const arrayBuf = await fileBlob.arrayBuffer();
-          res.status(200).json({
-            id: meta.id,
-            name: meta.fileName,
-            type: meta.fileType,
-            size: meta.fileSize || arrayBuf.byteLength,
-            base64: Buffer.from(arrayBuf).toString('base64'),
+          await sendStorageFileDownload(supabaseAdmin, res, {
+            bucket: 'faturas-obras',
+            meta,
+            notFoundCode: 'INVOICE_FILE_NOT_FOUND',
+            notFoundMsg: 'Documento da fatura não encontrado.',
+            readErrorMsg: 'Não foi possível transferir o ficheiro da fatura.',
+            auditContext: {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'operacional.faturas_obras',
+              acao: 'DESCARREGAR_FATURA_OBRA',
+              entidadeId: invCode,
+            },
+            writeAuditLog,
           });
           return;
         }
@@ -4090,7 +4485,11 @@ exports.api = onRequest(
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para remover faturas da obra.' });
             return;
           }
-          const invCode = decodeURIComponent(invMatch[1]);
+          const invCode = sanitizeCode(decodeURIComponent(invMatch[1]), 64);
+          if (!invCode) {
+            res.status(400).json({ error: 'INVALID_INVOICE_ID', message: 'Identificador de fatura inválido.' });
+            return;
+          }
           const { data: removedPath, error: delErr } = await supabaseAdmin.rpc('spark_erp_delete_invoice', {
             p_code: invCode,
           });
@@ -4115,7 +4514,7 @@ exports.api = onRequest(
           return;
         }
 
-        // ── CONTRATOS DA OBRA (PDF / Storage Privado) ─────────────────────────
+        // ── CONTRATOS DA OBRA (Ficheiros Privados) ────────────────────────────
         if (req.method === 'POST' && requestPath === '/api/erp/project-contracts') {
           const canManageContract =
             hasModuleAction(ctx.profile, 'op_obras', 'criar') ||
@@ -4126,8 +4525,8 @@ exports.api = onRequest(
           }
 
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const projectId = String(body.projectId || '').trim();
-          const title = String(body.title || '').trim();
+          const projectId = sanitizeCode(body.projectId, 64);
+          const title = cleanText(body.title || '', 200);
           if (!projectId || !title) {
             res.status(400).json({
               error: 'INVALID_CONTRACT_PAYLOAD',
@@ -4136,45 +4535,26 @@ exports.api = onRequest(
             return;
           }
 
-          const ctrCode = String(body.id || `CTR-${Date.now()}`);
+          const ctrCode = sanitizeCode(body.id, 64) || `CTR-${Date.now()}`;
           let storagePath = null;
-          let uploadedBucketPath = null;
           let fileName = null;
           let mime = null;
           let fileSize = 0;
 
-          const rawB64 = String(body.fileBase64 || '');
-          if (rawB64) {
-            const fileBuffer = Buffer.from(rawB64, 'base64');
-            if (fileBuffer.length > 10 * 1024 * 1024) {
-              res.status(400).json({ error: 'FILE_TOO_LARGE', message: 'O ficheiro do contrato excede o limite de 10 MB.' });
+          if (body.fileBase64) {
+            const uploaded = await processAndUploadStorageFile(supabaseAdmin, {
+              bucket: 'contratos-obras',
+              folderParts: [projectId],
+              recordCode: ctrCode,
+              rawBase64: body.fileBase64,
+              fileName: body.fileName || `${ctrCode}.pdf`,
+              formatUserSafeError,
+            });
+            if (uploaded.errorCode) {
+              res.status(uploaded.errorStatus).json({ error: uploaded.errorCode, message: uploaded.message });
               return;
             }
-            mime = String(body.fileType || 'application/pdf');
-            const allowedMime = mime === 'application/pdf' || mime.startsWith('image/');
-            if (!allowedMime) {
-              res.status(400).json({ error: 'INVALID_MIME', message: 'Apenas ficheiros PDF ou imagem são permitidos.' });
-              return;
-            }
-
-            const safeProj = projectId.replace(/[^a-zA-Z0-9._-]/g, '_');
-            const safeName = String(body.fileName || `${ctrCode}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
-            storagePath = `${safeProj}/${ctrCode}_${safeName}`;
-            fileName = String(body.fileName || safeName);
-            fileSize = fileBuffer.length;
-
-            const { error: uploadErr } = await supabaseAdmin.storage
-              .from('contratos-obras')
-              .upload(storagePath, fileBuffer, { contentType: mime, upsert: true });
-
-            if (uploadErr) {
-              res.status(400).json({
-                error: 'STORAGE_UPLOAD_ERROR',
-                message: formatUserSafeError(uploadErr, 'Não foi possível guardar o ficheiro selecionado.', 'STORAGE_UPLOAD_ERROR'),
-              });
-              return;
-            }
-            uploadedBucketPath = storagePath;
+            ({ storagePath, fileName, mime, fileSize } = uploaded);
           }
 
           const { data: metaRow, error: dbErr } = await supabaseAdmin.rpc('spark_erp_upsert_contract', {
@@ -4182,9 +4562,9 @@ exports.api = onRequest(
               id: ctrCode,
               projectId,
               title,
-              contractNumber: body.contractNumber || '',
-              contractDate: body.contractDate || null,
-              notes: body.notes || '',
+              contractNumber: cleanText(body.contractNumber || '', 80),
+              contractDate: isValidISODate(body.contractDate) ? String(body.contractDate).trim() : null,
+              notes: cleanText(body.notes || '', 800),
               fileName,
               fileType: mime,
               fileSize,
@@ -4194,8 +4574,8 @@ exports.api = onRequest(
           });
 
           if (dbErr) {
-            if (uploadedBucketPath) {
-              await supabaseAdmin.storage.from('contratos-obras').remove([uploadedBucketPath]).catch(() => {});
+            if (storagePath) {
+              await supabaseAdmin.storage.from('contratos-obras').remove([storagePath]).catch(() => {});
             }
             res.status(400).json({
               error: 'CONTRACT_SAVE_ERROR',
@@ -4219,32 +4599,36 @@ exports.api = onRequest(
 
         const ctrFileMatch = requestPath.match(/^\/api\/erp\/project-contracts\/([^/]+)\/file$/);
         if (ctrFileMatch && req.method === 'GET') {
-          if (!canOpVer) {
-            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para visualizar contratos.' });
+          if (!canOpVer || !canOpValores) {
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para visualizar contratos e valores de obra.' });
             return;
           }
-          const ctrCode = decodeURIComponent(ctrFileMatch[1]);
+          const ctrCode = sanitizeCode(decodeURIComponent(ctrFileMatch[1]), 64);
+          if (!ctrCode) {
+            res.status(400).json({ error: 'INVALID_CONTRACT_ID', message: 'Identificador de contrato inválido.' });
+            return;
+          }
           const { data: meta, error: metaErr } = await supabaseAdmin.rpc('spark_erp_get_contract_file', {
             p_code: ctrCode,
           });
-          if (metaErr || !meta?.storagePath) {
-            res.status(404).json({ error: 'CONTRACT_FILE_NOT_FOUND', message: 'PDF do contrato não encontrado.' });
+          if (metaErr) {
+            res.status(404).json({ error: 'CONTRACT_FILE_NOT_FOUND', message: 'Documento do contrato não encontrado.' });
             return;
           }
-          const { data: fileBlob, error: dlErr } = await supabaseAdmin.storage
-            .from('contratos-obras')
-            .download(meta.storagePath);
-          if (dlErr || !fileBlob) {
-            res.status(404).json({ error: 'STORAGE_READ_ERROR', message: 'Não foi possível transferir o contrato.' });
-            return;
-          }
-          const arrayBuf = await fileBlob.arrayBuffer();
-          res.status(200).json({
-            id: meta.id,
-            name: meta.fileName,
-            type: meta.fileType,
-            size: meta.fileSize || arrayBuf.byteLength,
-            base64: Buffer.from(arrayBuf).toString('base64'),
+          await sendStorageFileDownload(supabaseAdmin, res, {
+            bucket: 'contratos-obras',
+            meta,
+            notFoundCode: 'CONTRACT_FILE_NOT_FOUND',
+            notFoundMsg: 'Documento do contrato não encontrado.',
+            readErrorMsg: 'Não foi possível transferir o contrato.',
+            auditContext: {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'operacional.contratos_obras',
+              acao: 'DESCARREGAR_CONTRATO_OBRA',
+              entidadeId: ctrCode,
+            },
+            writeAuditLog,
           });
           return;
         }
@@ -4258,7 +4642,11 @@ exports.api = onRequest(
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para remover contratos da obra.' });
             return;
           }
-          const ctrCode = decodeURIComponent(ctrMatch[1]);
+          const ctrCode = sanitizeCode(decodeURIComponent(ctrMatch[1]), 64);
+          if (!ctrCode) {
+            res.status(400).json({ error: 'INVALID_CONTRACT_ID', message: 'Identificador de contrato inválido.' });
+            return;
+          }
           const { data: removedPath, error: delErr } = await supabaseAdmin.rpc('spark_erp_delete_contract', {
             p_code: ctrCode,
           });
@@ -4283,7 +4671,7 @@ exports.api = onRequest(
           return;
         }
 
-        // ── RESPONSÁVEIS TÉCNICOS & CERTIFICADOS PDF ─────────────────────────
+        // ── RESPONSÁVEIS TÉCNICOS & CERTIFICADOS ─────────────────────────────
         const canManageResp =
           hasModuleAction(ctx.profile, 'op_obras', 'responsaveis') ||
           hasModuleAction(ctx.profile, 'op_obras', 'editar') ||
@@ -4291,7 +4679,7 @@ exports.api = onRequest(
 
         if (req.method === 'POST' && requestPath === '/api/erp/technical-managers') {
           if (!canManageResp) {
-            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para cadastrar responsáveis técnicos.' });
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para registar responsáveis técnicos.' });
             return;
           }
           const { data, error } = await supabaseAdmin.rpc('spark_erp_upsert_technical_manager', {
@@ -4301,7 +4689,7 @@ exports.api = onRequest(
           if (error) {
             res.status(400).json({
               error: 'TECH_MANAGER_SAVE_ERROR',
-              message: formatUserSafeError(error, 'Não foi possível cadastrar o responsável técnico.', 'TECH_MANAGER_SAVE_ERROR'),
+              message: formatUserSafeError(error, 'Não foi possível registar o responsável técnico.', 'TECH_MANAGER_SAVE_ERROR'),
             });
             return;
           }
@@ -4319,7 +4707,11 @@ exports.api = onRequest(
 
         const techMatch = requestPath.match(/^\/api\/erp\/technical-managers\/([^/]+)$/);
         if (techMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
-          const techCode = decodeURIComponent(techMatch[1]);
+          const techCode = sanitizeCode(decodeURIComponent(techMatch[1]), 64);
+          if (!techCode) {
+            res.status(400).json({ error: 'INVALID_TECH_MANAGER_ID', message: 'Identificador de responsável técnico inválido.' });
+            return;
+          }
           if (req.method === 'PUT') {
             if (!canManageResp) {
               res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para editar responsáveis técnicos.' });
@@ -4381,8 +4773,8 @@ exports.api = onRequest(
             return;
           }
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const managerId = String(body.managerId || '').trim();
-          const certificateType = String(body.certificateType || '').trim();
+          const managerId = sanitizeCode(body.managerId, 64);
+          const certificateType = cleanText(body.certificateType || '', 120);
           if (!managerId || !certificateType) {
             res.status(400).json({
               error: 'INVALID_CERTIFICATE_PAYLOAD',
@@ -4391,45 +4783,26 @@ exports.api = onRequest(
             return;
           }
 
-          const certCode = String(body.id || `CERT-${Date.now()}`);
+          const certCode = sanitizeCode(body.id, 64) || `CERT-${Date.now()}`;
           let storagePath = null;
-          let uploadedBucketPath = null;
           let fileName = null;
           let mime = null;
           let fileSize = 0;
 
-          const rawB64 = String(body.fileBase64 || '');
-          if (rawB64) {
-            const fileBuffer = Buffer.from(rawB64, 'base64');
-            if (fileBuffer.length > 10 * 1024 * 1024) {
-              res.status(400).json({ error: 'FILE_TOO_LARGE', message: 'O PDF/ficheiro excede o limite de 10 MB.' });
+          if (body.fileBase64) {
+            const uploaded = await processAndUploadStorageFile(supabaseAdmin, {
+              bucket: 'certificados-tecnicos',
+              folderParts: [managerId],
+              recordCode: certCode,
+              rawBase64: body.fileBase64,
+              fileName: body.fileName || `${certCode}.pdf`,
+              formatUserSafeError,
+            });
+            if (uploaded.errorCode) {
+              res.status(uploaded.errorStatus).json({ error: uploaded.errorCode, message: uploaded.message });
               return;
             }
-            mime = String(body.fileType || 'application/pdf');
-            const allowedMime = mime === 'application/pdf' || mime.startsWith('image/');
-            if (!allowedMime) {
-              res.status(400).json({ error: 'INVALID_MIME', message: 'Apenas ficheiros PDF ou imagem são permitidos.' });
-              return;
-            }
-
-            const safeMgr = managerId.replace(/[^a-zA-Z0-9._-]/g, '_');
-            const safeName = String(body.fileName || `${certCode}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
-            storagePath = `${safeMgr}/${certCode}_${safeName}`;
-            fileName = String(body.fileName || safeName);
-            fileSize = fileBuffer.length;
-
-            const { error: uploadErr } = await supabaseAdmin.storage
-              .from('certificados-tecnicos')
-              .upload(storagePath, fileBuffer, { contentType: mime, upsert: true });
-
-            if (uploadErr) {
-              res.status(400).json({
-                error: 'STORAGE_UPLOAD_ERROR',
-                message: formatUserSafeError(uploadErr, 'Não foi possível guardar o ficheiro selecionado.', 'STORAGE_UPLOAD_ERROR'),
-              });
-              return;
-            }
-            uploadedBucketPath = storagePath;
+            ({ storagePath, fileName, mime, fileSize } = uploaded);
           }
 
           const { data: metaRow, error: dbErr } = await supabaseAdmin.rpc('spark_erp_upsert_technical_certificate', {
@@ -4437,12 +4810,12 @@ exports.api = onRequest(
               id: certCode,
               managerId,
               certificateType,
-              category: body.category || 'Construção Civil',
-              certificateNumber: body.certificateNumber || '',
-              issuer: body.issuer || '',
-              issueDate: body.issueDate || null,
-              expiryDate: body.expiryDate || null,
-              notes: body.notes || '',
+              category: cleanText(body.category || 'Construção Civil', 100),
+              certificateNumber: cleanText(body.certificateNumber || '', 80),
+              issuer: cleanText(body.issuer || '', 120),
+              issueDate: isValidISODate(body.issueDate) ? String(body.issueDate).trim() : null,
+              expiryDate: isValidISODate(body.expiryDate) ? String(body.expiryDate).trim() : null,
+              notes: cleanText(body.notes || '', 800),
               fileName,
               fileType: mime,
               fileSize,
@@ -4452,8 +4825,8 @@ exports.api = onRequest(
           });
 
           if (dbErr) {
-            if (uploadedBucketPath) {
-              await supabaseAdmin.storage.from('certificados-tecnicos').remove([uploadedBucketPath]).catch(() => {});
+            if (storagePath) {
+              await supabaseAdmin.storage.from('certificados-tecnicos').remove([storagePath]).catch(() => {});
             }
             res.status(400).json({
               error: 'CERTIFICATE_SAVE_ERROR',
@@ -4477,32 +4850,36 @@ exports.api = onRequest(
 
         const certFileMatch = requestPath.match(/^\/api\/erp\/technical-certificates\/([^/]+)\/file$/);
         if (certFileMatch && req.method === 'GET') {
-          if (!canOpVer) {
+          if (!canOpVer || !canManageResp) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para visualizar certificados técnicos.' });
             return;
           }
-          const certCode = decodeURIComponent(certFileMatch[1]);
+          const certCode = sanitizeCode(decodeURIComponent(certFileMatch[1]), 64);
+          if (!certCode) {
+            res.status(400).json({ error: 'INVALID_CERT_ID', message: 'Identificador de certificado inválido.' });
+            return;
+          }
           const { data: meta, error: metaErr } = await supabaseAdmin.rpc('spark_erp_get_technical_certificate_file', {
             p_code: certCode,
           });
-          if (metaErr || !meta?.storagePath) {
-            res.status(404).json({ error: 'CERT_FILE_NOT_FOUND', message: 'PDF do certificado não encontrado.' });
+          if (metaErr) {
+            res.status(404).json({ error: 'CERT_FILE_NOT_FOUND', message: 'Documento do certificado não encontrado.' });
             return;
           }
-          const { data: fileBlob, error: dlErr } = await supabaseAdmin.storage
-            .from('certificados-tecnicos')
-            .download(meta.storagePath);
-          if (dlErr || !fileBlob) {
-            res.status(404).json({ error: 'STORAGE_READ_ERROR', message: 'Não foi possível transferir o certificado.' });
-            return;
-          }
-          const arrayBuf = await fileBlob.arrayBuffer();
-          res.status(200).json({
-            id: meta.id,
-            name: meta.fileName,
-            type: meta.fileType,
-            size: meta.fileSize || arrayBuf.byteLength,
-            base64: Buffer.from(arrayBuf).toString('base64'),
+          await sendStorageFileDownload(supabaseAdmin, res, {
+            bucket: 'certificados-tecnicos',
+            meta,
+            notFoundCode: 'CERT_FILE_NOT_FOUND',
+            notFoundMsg: 'Documento do certificado não encontrado.',
+            readErrorMsg: 'Não foi possível transferir o certificado.',
+            auditContext: {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'operacional.responsaveis_certificados',
+              acao: 'DESCARREGAR_CERTIFICADO_TECNICO',
+              entidadeId: certCode,
+            },
+            writeAuditLog,
           });
           return;
         }
@@ -4513,7 +4890,11 @@ exports.api = onRequest(
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para remover certificados técnicos.' });
             return;
           }
-          const certCode = decodeURIComponent(certMatch[1]);
+          const certCode = sanitizeCode(decodeURIComponent(certMatch[1]), 64);
+          if (!certCode) {
+            res.status(400).json({ error: 'INVALID_CERT_ID', message: 'Identificador de certificado inválido.' });
+            return;
+          }
           const { data: removedPath, error: delErr } = await supabaseAdmin.rpc('spark_erp_delete_technical_certificate', {
             p_code: certCode,
           });
@@ -4540,7 +4921,7 @@ exports.api = onRequest(
 
         // ── CANDIDATURAS & CURRÍCULOS ("TRABALHE CONNOSCO") ─────────────────
         if (req.method === 'GET' && requestPath === '/api/erp/candidates') {
-          if (!canRhVer) {
+          if (!canRhCandidates) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para consultar candidaturas.' });
             return;
           }
@@ -4551,11 +4932,15 @@ exports.api = onRequest(
 
         const candCvMatch = requestPath.match(/^\/api\/erp\/candidates\/([^/]+)\/cv$/);
         if (candCvMatch && req.method === 'GET') {
-          if (!canRhVer) {
+          if (!canRhCandidates) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para visualizar currículos.' });
             return;
           }
-          const candCode = decodeURIComponent(candCvMatch[1]);
+          const candCode = sanitizeCode(decodeURIComponent(candCvMatch[1]), 64);
+          if (!candCode) {
+            res.status(400).json({ error: 'INVALID_CANDIDATE_ID', message: 'Identificador de candidatura inválido.' });
+            return;
+          }
           let meta = null;
           try {
             const rpcRes = await supabaseAdmin.rpc('spark_erp_get_candidate_cv', { p_code: candCode });
@@ -4582,35 +4967,36 @@ exports.api = onRequest(
             }
           }
 
-          if (!meta?.storagePath) {
-            res.status(404).json({ error: 'CV_NOT_FOUND', message: 'Currículo anexado não encontrado.' });
-            return;
-          }
-          const { data: fileBlob, error: dlErr } = await supabaseAdmin.storage
-            .from('curriculos-candidatos')
-            .download(meta.storagePath);
-          if (dlErr || !fileBlob) {
-            res.status(404).json({ error: 'STORAGE_READ_ERROR', message: 'Não foi possível transferir o currículo.' });
-            return;
-          }
-          const arrayBuf = await fileBlob.arrayBuffer();
-          res.status(200).json({
-            id: meta.id,
-            name: meta.fileName,
-            type: meta.fileType,
-            size: meta.fileSize || arrayBuf.byteLength,
-            base64: Buffer.from(arrayBuf).toString('base64'),
+          await sendStorageFileDownload(supabaseAdmin, res, {
+            bucket: 'curriculos-candidatos',
+            meta,
+            notFoundCode: 'CV_NOT_FOUND',
+            notFoundMsg: 'Currículo anexado não encontrado.',
+            readErrorMsg: 'Não foi possível transferir o currículo.',
+            auditContext: {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'rh.candidaturas',
+              acao: 'DESCARREGAR_CURRICULO_CANDIDATO',
+              entidadeId: candCode,
+            },
+            writeAuditLog,
           });
           return;
         }
 
         const candMatch = requestPath.match(/^\/api\/erp\/candidates\/([^/]+)$/);
         if (candMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
-          const candCode = decodeURIComponent(candMatch[1]);
+          const candCode = sanitizeCode(decodeURIComponent(candMatch[1]), 64);
+          if (!candCode) {
+            res.status(400).json({ error: 'INVALID_CANDIDATE_ID', message: 'Identificador de candidatura inválido.' });
+            return;
+          }
           if (req.method === 'PUT') {
             const canEditCand =
-              hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar') ||
-              hasModuleAction(ctx.profile, 'rh_funcionarios', 'criar');
+              canRhCandidates &&
+              (hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar') ||
+                hasModuleAction(ctx.profile, 'rh_funcionarios', 'criar'));
             if (!canEditCand) {
               res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para atualizar o estado da candidatura.' });
               return;
@@ -4618,7 +5004,7 @@ exports.api = onRequest(
             const body = req.body && typeof req.body === 'object' ? req.body : {};
             const validStatuses = new Set(['Nova', 'Em Análise', 'Entrevista', 'Contratado', 'Arquivada']);
             const nextStatus = validStatuses.has(body.status) ? body.status : null;
-            const nextNotes = body.internalNotes !== undefined ? String(body.internalNotes || '') : null;
+            const nextNotes = body.internalNotes !== undefined ? cleanText(body.internalNotes, 1000) : null;
 
             let updated = null;
             let updErr = null;
@@ -4677,7 +5063,7 @@ exports.api = onRequest(
             return;
           }
 
-          if (!hasModuleAction(ctx.profile, 'rh_funcionarios', 'excluir')) {
+          if (!canRhCandidates || !hasModuleAction(ctx.profile, 'rh_funcionarios', 'excluir')) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para remover candidaturas.' });
             return;
           }
@@ -4734,9 +5120,9 @@ exports.api = onRequest(
         // ── ALERTA DE CAIXA BAIXO CONFIGURÁVEL (operacional.caixa_config) ──────
         if (req.method === 'PUT' && requestPath === '/api/erp/cash-alert-config') {
           const canCfgCash =
+            ctx.profile.nivel_acesso === 'administrador' ||
             hasModuleAction(ctx.profile, 'op_obras', 'pagamentos') ||
-            hasModuleAction(ctx.profile, 'rh_recibos', 'emitir') ||
-            hasModuleAction(ctx.profile, 'dashboard', 'valores');
+            hasModuleAction(ctx.profile, 'rh_recibos', 'emitir');
           if (!canCfgCash) {
             res.status(403).json({
               error: 'FORBIDDEN',
@@ -4746,7 +5132,11 @@ exports.api = onRequest(
           }
           const body = req.body && typeof req.body === 'object' ? req.body : {};
           const enabled = body.enabled !== false;
-          const minBalance = Math.max(0, Number(body.minBalance) || 0);
+          const minBalance = normalizeFiniteMoney(body.minBalance, { min: 0, max: 1e9, fallback: null });
+          if (minBalance === null) {
+            res.status(400).json({ error: 'INVALID_AMOUNT', message: 'Indique um saldo mínimo válido igual ou superior a € 0,00.' });
+            return;
+          }
           const frequency = ['ao_entrar', 'sempre', 'diario'].includes(body.frequency)
             ? body.frequency
             : 'ao_entrar';
@@ -4802,7 +5192,7 @@ exports.api = onRequest(
               error: 'CASH_ALERT_CONFIG_ERROR',
               message: formatUserSafeError(
                 saveError,
-                'Execute a migração 12-fat-timeout-alerta-caixa.sql no Supabase para guardar a configuração do alerta de caixa.',
+                'Não foi possível guardar a configuração do alerta de caixa na base de dados.',
                 'CASH_ALERT_CONFIG_ERROR'
               ),
             });
@@ -4824,88 +5214,53 @@ exports.api = onRequest(
 
         // ── EXAMES MÉDICOS / FAT (rh.funcionarios_exames_medicos) ───────────
         if (req.method === 'POST' && requestPath === '/api/erp/employee-medical-exams') {
-          const canManageFat =
-            hasModuleAction(ctx.profile, 'rh_funcionarios', 'criar') ||
-            hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar');
-          if (!canManageFat) {
+          if (!canRhFat) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para registar exames médicos FAT.' });
             return;
           }
 
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const employeeId = String(body.employeeId || '').trim();
+          const employeeId = sanitizeCode(body.employeeId, 64);
           if (!employeeId) {
             res.status(400).json({ error: 'MISSING_EMPLOYEE', message: 'Indique o colaborador associado à FAT.' });
             return;
           }
 
-          const examCode = String(body.id || `FAT-${Date.now()}`);
+          const examCode = sanitizeCode(body.id, 64) || `FAT-${Date.now()}`;
           let storagePath = null;
-          let uploadedBucketPath = null;
           let fileName = null;
           let mime = null;
           let fileSize = 0;
 
-          const rawB64 = String(body.fileBase64 || '');
-          if (rawB64) {
-            const fileBuffer = Buffer.from(rawB64, 'base64');
-            if (fileBuffer.length > 10 * 1024 * 1024) {
-              res.status(400).json({ error: 'FILE_TOO_LARGE', message: 'O ficheiro PDF/imagem da FAT excede o limite de 10 MB.' });
+          if (body.fileBase64) {
+            const uploaded = await processAndUploadStorageFile(supabaseAdmin, {
+              bucket: 'exames-medicos-funcionarios',
+              folderParts: [employeeId],
+              recordCode: examCode,
+              rawBase64: body.fileBase64,
+              fileName: body.fileName || `${examCode}.pdf`,
+              createBucketIfMissing: true,
+              formatUserSafeError,
+            });
+            if (uploaded.errorCode) {
+              res.status(uploaded.errorStatus).json({ error: uploaded.errorCode, message: uploaded.message });
               return;
             }
-            mime = String(body.fileType || 'application/pdf');
-            const allowedMime = mime === 'application/pdf' || mime.startsWith('image/');
-            if (!allowedMime) {
-              res.status(400).json({ error: 'INVALID_MIME', message: 'Apenas ficheiros PDF ou imagem são permitidos.' });
-              return;
-            }
-
-            const safeEmp = employeeId.replace(/[^a-zA-Z0-9._-]/g, '_');
-            const safeName = String(body.fileName || `${examCode}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
-            storagePath = `${safeEmp}/${examCode}_${safeName}`;
-            fileName = String(body.fileName || safeName);
-            fileSize = fileBuffer.length;
-
-            let { error: uploadErr } = await supabaseAdmin.storage
-              .from('exames-medicos-funcionarios')
-              .upload(storagePath, fileBuffer, { contentType: mime, upsert: true });
-
-            if (uploadErr && String(uploadErr.message || '').toLowerCase().includes('bucket')) {
-              await supabaseAdmin.storage
-                .createBucket('exames-medicos-funcionarios', {
-                  public: false,
-                  fileSizeLimit: 10485760,
-                  allowedMimeTypes: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'],
-                })
-                .catch(() => {});
-              const retryUpload = await supabaseAdmin.storage
-                .from('exames-medicos-funcionarios')
-                .upload(storagePath, fileBuffer, { contentType: mime, upsert: true });
-              uploadErr = retryUpload.error;
-            }
-
-            if (uploadErr) {
-              res.status(400).json({
-                error: 'STORAGE_UPLOAD_ERROR',
-                message: formatUserSafeError(uploadErr, 'Não foi possível guardar o ficheiro da FAT no Storage.', 'STORAGE_UPLOAD_ERROR'),
-              });
-              return;
-            }
-            uploadedBucketPath = storagePath;
+            ({ storagePath, fileName, mime, fileSize } = uploaded);
           }
 
           const { data: metaRow, error: dbErr } = await supabaseAdmin.rpc('spark_erp_upsert_employee_medical_exam', {
             p_payload: {
               id: examCode,
               employeeId,
-              examType: body.examType || 'Periódico',
-              result: body.result || 'Apto',
-              examDate: body.examDate || null,
-              expiryDate: body.expiryDate || null,
-              clinic: body.clinic || '',
-              doctorName: body.doctorName || '',
-              restrictions: body.restrictions || '',
-              notes: body.notes || '',
+              examType: cleanText(body.examType || 'Periódico', 60),
+              result: cleanText(body.result || 'Apto', 60),
+              examDate: isValidISODate(body.examDate) ? String(body.examDate).trim() : null,
+              expiryDate: isValidISODate(body.expiryDate) ? String(body.expiryDate).trim() : null,
+              clinic: cleanText(body.clinic || '', 150),
+              doctorName: cleanText(body.doctorName || '', 120),
+              restrictions: cleanText(body.restrictions || '', 400),
+              notes: cleanText(body.notes || '', 800),
               fileName,
               fileType: mime,
               fileSize,
@@ -4915,14 +5270,14 @@ exports.api = onRequest(
           });
 
           if (dbErr) {
-            if (uploadedBucketPath) {
-              await supabaseAdmin.storage.from('exames-medicos-funcionarios').remove([uploadedBucketPath]).catch(() => {});
+            if (storagePath) {
+              await supabaseAdmin.storage.from('exames-medicos-funcionarios').remove([storagePath]).catch(() => {});
             }
             res.status(400).json({
               error: 'FAT_SAVE_ERROR',
               message: formatUserSafeError(
                 dbErr,
-                'Não foi possível guardar o exame médico FAT. Verifique se a migração 12-fat-timeout-alerta-caixa.sql foi executada no Supabase.',
+                'Não foi possível registar o exame médico neste momento.',
                 'FAT_SAVE_ERROR'
               ),
             });
@@ -4937,9 +5292,9 @@ exports.api = onRequest(
             entidadeId: metaRow?.id || examCode,
             detalhes: {
               employeeId,
-              examType: body.examType || 'Periódico',
-              result: body.result || 'Apto',
-              expiryDate: body.expiryDate || '',
+              examType: cleanText(body.examType || 'Periódico', 60),
+              result: cleanText(body.result || 'Apto', 60),
+              expiryDate: isValidISODate(body.expiryDate) ? String(body.expiryDate).trim() : '',
               hasFile: Boolean(storagePath),
             },
           });
@@ -4950,46 +5305,51 @@ exports.api = onRequest(
 
         const empFatFileMatch = requestPath.match(/^\/api\/erp\/employee-medical-exams\/([^/]+)\/file$/);
         if (empFatFileMatch && req.method === 'GET') {
-          if (!canRhVer) {
+          if (!canRhFat) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para visualizar exames médicos FAT.' });
             return;
           }
-          const examCode = decodeURIComponent(empFatFileMatch[1]);
+          const examCode = sanitizeCode(decodeURIComponent(empFatFileMatch[1]), 64);
+          if (!examCode) {
+            res.status(400).json({ error: 'INVALID_FAT_ID', message: 'Identificador de exame inválido.' });
+            return;
+          }
           const { data: meta, error: metaErr } = await supabaseAdmin.rpc('spark_erp_get_employee_medical_exam_file', {
             p_code: examCode,
           });
-          if (metaErr || !meta?.storagePath) {
-            res.status(404).json({ error: 'FAT_FILE_NOT_FOUND', message: 'PDF da Ficha de Aptidão (FAT) não encontrado.' });
+          if (metaErr) {
+            res.status(404).json({ error: 'FAT_FILE_NOT_FOUND', message: 'Documento da Ficha de Aptidão (FAT) não encontrado.' });
             return;
           }
-          const { data: fileBlob, error: dlErr } = await supabaseAdmin.storage
-            .from('exames-medicos-funcionarios')
-            .download(meta.storagePath);
-          if (dlErr || !fileBlob) {
-            res.status(404).json({ error: 'STORAGE_READ_ERROR', message: 'Não foi possível transferir a Ficha de Aptidão (FAT).' });
-            return;
-          }
-          const arrayBuf = await fileBlob.arrayBuffer();
-          res.status(200).json({
-            id: meta.id,
-            name: meta.fileName,
-            type: meta.fileType,
-            size: meta.fileSize || arrayBuf.byteLength,
-            base64: Buffer.from(arrayBuf).toString('base64'),
+          await sendStorageFileDownload(supabaseAdmin, res, {
+            bucket: 'exames-medicos-funcionarios',
+            meta,
+            notFoundCode: 'FAT_FILE_NOT_FOUND',
+            notFoundMsg: 'Documento da Ficha de Aptidão (FAT) não encontrado.',
+            readErrorMsg: 'Não foi possível transferir a Ficha de Aptidão (FAT).',
+            auditContext: {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'rh.exames_medicos',
+              acao: 'DESCARREGAR_EXAME_FAT',
+              entidadeId: examCode,
+            },
+            writeAuditLog,
           });
           return;
         }
 
         const empFatMatch = requestPath.match(/^\/api\/erp\/employee-medical-exams\/([^/]+)$/);
         if (empFatMatch && req.method === 'DELETE') {
-          const canDeleteFat =
-            hasModuleAction(ctx.profile, 'rh_funcionarios', 'excluir') ||
-            hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar');
-          if (!canDeleteFat) {
+          if (!canRhFat || (!hasModuleAction(ctx.profile, 'rh_funcionarios', 'excluir') && !hasModuleAction(ctx.profile, 'rh_funcionarios', 'exames_medicos'))) {
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para remover exames médicos FAT.' });
             return;
           }
-          const examCode = decodeURIComponent(empFatMatch[1]);
+          const examCode = sanitizeCode(decodeURIComponent(empFatMatch[1]), 64);
+          if (!examCode) {
+            res.status(400).json({ error: 'INVALID_FAT_ID', message: 'Identificador de exame inválido.' });
+            return;
+          }
           const { data: removedPath, error: delErr } = await supabaseAdmin.rpc('spark_erp_delete_employee_medical_exam', {
             p_code: examCode,
           });
@@ -5017,7 +5377,9 @@ exports.api = onRequest(
         // ── AUDITORIA & CONTROLO DE SESSÃO (HEARTBEAT & TIMEOUT INATIVIDADE) ─
         if (req.method === 'POST' && requestPath === '/api/erp/session/heartbeat') {
           const body = req.body && typeof req.body === 'object' ? req.body : {};
-          const nowIso = new Date().toISOString();
+          const nowMs = Date.now();
+          const nowIso = new Date(nowMs).toISOString();
+          lastUserActivityMs.set(ctx.authUser.id, nowMs);
           await supabaseAdmin
             .schema('seguranca')
             .from('perfis_utilizadores')
@@ -5040,6 +5402,18 @@ exports.api = onRequest(
 
         if (req.method === 'POST' && requestPath === '/api/erp/session/timeout') {
           const body = req.body && typeof req.body === 'object' ? req.body : {};
+          const revokedAt = Date.now();
+          revokedUserSessionsAfterMs.set(ctx.authUser.id, revokedAt);
+          lastUserActivityMs.delete(ctx.authUser.id);
+          await supabaseAdmin.auth.admin
+            .updateUserById(ctx.authUser.id, {
+              app_metadata: {
+                ...(ctx.authUser.app_metadata || {}),
+                session_revoked_after: revokedAt,
+              },
+            })
+            .catch(() => {});
+          await supabaseAdmin.auth.admin.signOut(ctx.token).catch(() => {});
           await writeAuditLog(supabaseAdmin, {
             userId: ctx.authUser.id,
             userEmail: ctx.authUser.email,
@@ -5049,7 +5423,7 @@ exports.api = onRequest(
             detalhes: {
               idleMinutes: Number(body.idleMinutes) || 10,
               graceMinutes: Number(body.graceMinutes) || 2,
-              closedAt: new Date().toISOString(),
+              closedAt: new Date(revokedAt).toISOString(),
             },
           });
           res.status(200).json({ ok: true });
