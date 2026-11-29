@@ -319,6 +319,7 @@ textarea:focus-visible,
   min-height: 100vh;
   margin-left: var(--erp-sidebar-w);
   margin-right: var(--erp-quickrail-w);
+  padding-bottom: var(--erp-footer-h);
   display: flex;
   flex-direction: column;
   transition: margin-left 0.28s var(--erp-ease);
@@ -755,19 +756,30 @@ textarea:focus-visible,
   gap: 0;
 }
 
-/* ── Internal System Footer ── */
+/* ── Internal System Footer (Fixed Bottom Frame) ── */
 .erp-footer {
-  margin-top: auto;
-  padding: 14px 28px;
+  position: fixed;
+  right: var(--erp-quickrail-w);
+  bottom: 0;
+  left: var(--erp-sidebar-w);
+  z-index: 29;
+  min-height: var(--erp-footer-h);
+  padding: 10px 28px;
   border-top: 1px solid var(--erp-border);
-  background: var(--erp-surface);
+  background: var(--erp-topbar-bg);
+  backdrop-filter: blur(12px);
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px 18px;
+  gap: 8px 18px;
   font-size: 12px;
   color: var(--erp-text-muted);
+  transition: left 0.28s var(--erp-ease);
+}
+
+.erp-shell.is-sidebar-collapsed .erp-footer {
+  left: var(--erp-sidebar-collapsed-w);
 }
 
 .erp-footer__developer strong {
@@ -908,7 +920,7 @@ textarea:focus-visible,
   .erp-shell.is-sidebar-collapsed .erp-main {
     margin-left: 0;
     margin-right: 0;
-    padding-bottom: 68px;
+    padding-bottom: 108px;
   }
 
   .erp-menu-btn {
@@ -923,8 +935,13 @@ textarea:focus-visible,
     padding: 0;
   }
 
-  .erp-footer {
-    padding: 12px 16px;
+  .erp-footer,
+  .erp-shell.is-sidebar-collapsed .erp-footer {
+    left: 0;
+    right: 0;
+    bottom: 58px;
+    min-height: 40px;
+    padding: 8px 16px;
   }
 
   .erp-quickrail {
@@ -967,5 +984,9 @@ textarea:focus-visible,
   .erp-search {
     flex: 1;
     min-width: 180px;
+  }
+
+  .erp-footer__copy {
+    display: none;
   }
 }

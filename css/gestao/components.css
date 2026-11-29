@@ -782,13 +782,20 @@
 /* ── Toast Notifications ── */
 .erp-toast-stack {
   position: fixed;
-  bottom: 22px;
-  right: 22px;
+  bottom: calc(var(--erp-footer-h) + 16px);
+  right: calc(var(--erp-quickrail-w) + 18px);
   z-index: 200;
   display: flex;
   flex-direction: column;
   gap: 10px;
   max-width: 380px;
+}
+
+@media (width <= 1024px) {
+  .erp-toast-stack {
+    bottom: 112px;
+    right: 16px;
+  }
 }
 
 .erp-toast {
