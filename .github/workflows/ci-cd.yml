@@ -89,7 +89,7 @@ jobs:
       - name: Verificar Entrypoints MPA & Integridade de Segurança no Bundle
         shell: bash
         run: |
-          for file in dist/index.html dist/trabalhe-connosco/index.html dist/login/index.html dist/gestao/index.html; do
+          for file in dist/index.html dist/trabalhe-connosco/index.html dist/termos-de-uso/index.html dist/login/index.html dist/gestao/index.html; do
             if [ ! -f "$file" ]; then
               echo "::error::Entrypoint obrigatório em falta no build: $file"
               exit 1
@@ -103,7 +103,7 @@ jobs:
 
           node -e "
             const fs = require('fs');
-            for (const f of ['dist/index.html', 'dist/trabalhe-connosco/index.html', 'dist/login/index.html', 'dist/gestao/index.html']) {
+            for (const f of ['dist/index.html', 'dist/trabalhe-connosco/index.html', 'dist/termos-de-uso/index.html', 'dist/login/index.html', 'dist/gestao/index.html']) {
               const html = fs.readFileSync(f, 'utf8');
               if (/<script\b(?![^>]*\bsrc\s*=)[^>]*>/i.test(html)) {
                 throw new Error('Inline script incompatível com CSP strict detetado em ' + f);
@@ -112,7 +112,7 @@ jobs:
             console.log('OK: HTML sem scripts inline incompatíveis com CSP.');
           "
 
-          echo "OK: Todos os entrypoints (/, /trabalhe-connosco/, /login/, /gestao/) compilados e sem chaves privadas."
+          echo "OK: Todos os entrypoints (/, /trabalhe-connosco/, /termos-de-uso/, /login/, /gestao/) compilados e sem chaves privadas."
 
       - name: Publicar Artifact de Produção (dist/)
         uses: actions/upload-artifact@v7

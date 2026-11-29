@@ -48,6 +48,7 @@ import { Parallax } from './components/parallax.js';
 import { Counter } from './components/counter.js';
 import { WhatsApp } from './components/whatsapp.js';
 import { initPortfolio } from './components/portfolio.js';
+import { CookieConsent } from './components/cookies.js';
 
 // ══════════════════════════════════════════════════════════════
 // MAIN APPLICATION CLASS
@@ -80,6 +81,10 @@ class App {
     // 2. Navbar
     this.modules.navbar = new Navbar();
     this.modules.navbar.init();
+
+    // 2b. Cookie Consent
+    this.modules.cookies = new CookieConsent();
+    this.modules.cookies.init();
 
     // 3. Scroll Animations
     this.modules.scrollAnimations = new ScrollAnimations();

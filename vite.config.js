@@ -74,6 +74,7 @@ export default defineConfig(({ mode }) => {
         input: {
           main: resolve(__dirname, 'index.html'),
           careers: resolve(__dirname, 'trabalhe-connosco/index.html'),
+          terms: resolve(__dirname, 'termos-de-uso/index.html'),
           gestao: resolve(__dirname, 'gestao/index.html'),
           login: resolve(__dirname, 'login/index.html'),
         },
@@ -128,7 +129,7 @@ export default defineConfig(({ mode }) => {
         configureServer(server) {
           server.middlewares.use(async (req, res, next) => {
             const urlPath = (req.url || '').split('?')[0];
-            if (urlPath === '/gestao' || urlPath === '/login' || urlPath === '/trabalhe-connosco') {
+            if (urlPath === '/gestao' || urlPath === '/login' || urlPath === '/trabalhe-connosco' || urlPath === '/termos-de-uso') {
               const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
               res.writeHead(302, { Location: `${urlPath}/${qs}` });
               res.end();
@@ -141,6 +142,8 @@ export default defineConfig(({ mode }) => {
               '/login/index.html': 'login/index.html',
               '/trabalhe-connosco/': 'trabalhe-connosco/index.html',
               '/trabalhe-connosco/index.html': 'trabalhe-connosco/index.html',
+              '/termos-de-uso/': 'termos-de-uso/index.html',
+              '/termos-de-uso/index.html': 'termos-de-uso/index.html',
             };
             const targetHtml = routeMap[urlPath];
             if (targetHtml) {
@@ -163,7 +166,7 @@ export default defineConfig(({ mode }) => {
         configurePreviewServer(server) {
           server.middlewares.use((req, res, next) => {
             const urlPath = (req.url || '').split('?')[0];
-            if (urlPath === '/gestao' || urlPath === '/login' || urlPath === '/trabalhe-connosco') {
+            if (urlPath === '/gestao' || urlPath === '/login' || urlPath === '/trabalhe-connosco' || urlPath === '/termos-de-uso') {
               const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
               res.writeHead(302, { Location: `${urlPath}/${qs}` });
               res.end();

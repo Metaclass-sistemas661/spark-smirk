@@ -30,7 +30,7 @@
 
 .footer__grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr) minmax(0, 1.25fr);
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1.52fr) minmax(0, 1.12fr);
   gap: var(--space-3xl);
   padding-bottom: var(--space-4xl);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -283,5 +283,64 @@ a.footer__contact-item:hover .footer__contact-icon {
   .footer__bottom {
     flex-direction: column;
     text-align: center;
+  }
+}
+
+
+/* ── Navegação Organizada por Categorias ── */
+.footer__nav-col {
+  min-width: 0;
+}
+
+.footer__categories {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xl) var(--space-2xl);
+}
+
+.footer__category {
+  min-width: 0;
+}
+
+.footer__link--btn {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.footer__legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  margin-top: 0.35rem;
+  font-size: var(--fs-xs);
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.footer__legal-links a,
+.footer__legal-btn {
+  color: rgba(255, 255, 255, 0.66);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.footer__legal-links a:hover,
+.footer__legal-btn:hover {
+  color: var(--color-primary-light);
+}
+
+@media (width <= 480px) {
+  .footer__categories {
+    grid-template-columns: 1fr;
+    gap: var(--space-xl);
   }
 }
