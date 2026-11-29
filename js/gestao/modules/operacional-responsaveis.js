@@ -266,16 +266,16 @@ export class OperacionalResponsaveisModule {
             ? `<div class="erp-empty">${ICONS.users}<div class="erp-empty__title">Nenhum responsável técnico registado</div><p>Cadastre os engenheiros, encarregados e técnicos habilitados (DGEG, trabalho em altura, segurança, construção civil) para associá-los às obras.</p></div>`
             : `
           <div class="erp-table-wrap">
-            <table class="erp-table">
+            <table class="erp-table erp-tech-table">
               <thead>
                 <tr>
-                  <th>Responsável Técnico</th>
-                  <th>Ordem / Cédula &amp; NIF</th>
-                  <th>Especialidades</th>
-                  <th>Certificados PDF</th>
-                  <th>Obras</th>
-                  <th>Estado</th>
-                  <th style="text-align:right">Ações</th>
+                  <th style="min-width:225px;">Responsável Técnico</th>
+                  <th style="min-width:175px;">Ordem / Cédula &amp; NIF</th>
+                  <th style="min-width:255px;">Especialidades</th>
+                  <th style="white-space:nowrap;">Certificados PDF</th>
+                  <th style="white-space:nowrap;">Obras</th>
+                  <th style="white-space:nowrap;">Estado</th>
+                  <th style="text-align:right;white-space:nowrap;">Ações</th>
                 </tr>
               </thead>
               <tbody>
@@ -285,12 +285,13 @@ export class OperacionalResponsaveisModule {
                     const mProjs = projectsByMgr.get(m.id) || [];
                     const specs = Array.isArray(m.specialties) ? m.specialties : [];
                     const hasExpired = mCerts.some((c) => c.expiryDate && c.expiryDate < today);
+                    const fullSpecsTip = specs.join(' · ');
                     return `
                     <tr class="erp-proj-row" data-tech-row="${escapeHtml(m.id)}" title="Clique para ver todas as especialidades e certificados PDF">
                       <td>
                         <div class="erp-person-cell">
                           <span class="erp-avatar">${escapeHtml(getInitials(m.name))}</span>
-                          <div>
+                          <div class="erp-tech-person">
                             <div class="erp-cell-title">${escapeHtml(m.name)}</div>
                             <div class="erp-cell-sub">${escapeHtml(m.code)} · ${escapeHtml(m.professionalTitle)}</div>
                           </div>
@@ -301,21 +302,30 @@ export class OperacionalResponsaveisModule {
                         <div class="erp-cell-sub">${escapeHtml(m.entityOrder || '—')}${m.nif ? ` · NIF ${escapeHtml(m.nif)}` : ''}</div>
                       </td>
                       <td>
-                        <div class="erp-perm-tags">
-                          ${specs.slice(0, 2).map((sp) => `<span class="erp-perm-tag">${escapeHtml(sp)}</span>`).join('')}
-                          ${specs.length > 2 ? `<span class="erp-badge erp-badge--info">+${specs.length - 2} especialidade(s)</span>` : ''}
-                          ${specs.length === 0 ? '<span class="erp-cell-sub">Sem especialidades</span>' : ''}
+                        <div class="erp-tech-specs" title="${escapeHtml(fullSpecsTip)}">
+                          ${
+                            specs.length === 0
+                              ? '<span class="erp-cell-sub">Sem especialidades</span>'
+                              : `${specs
+                                  .slice(0, 2)
+                                  .map((sp) => `<span class="erp-tech-spec-chip">${escapeHtml(sp)}</span>`)
+                                  .join('')}${
+                                  specs.length > 2
+                                    ? `<span class="erp-tech-spec-more">+${specs.length - 2} mais</span>`
+                                    : ''
+                                }`
+                          }
                         </div>
                       </td>
-                      <td>
+                      <td style="white-space:nowrap;">
                         <span class="erp-badge ${hasExpired ? 'erp-badge--danger' : mCerts.length > 0 ? 'erp-badge--success' : 'erp-badge--neutral'}">
-                          ${mCerts.length} certificado(s)${hasExpired ? ' · Expirado' : ''}
+                          ${mCerts.length} cert.${hasExpired ? ' · Expirado' : ''}
                         </span>
                       </td>
-                      <td>
+                      <td style="white-space:nowrap;">
                         <span class="erp-badge erp-badge--neutral">${mProjs.length} obra(s)</span>
                       </td>
-                      <td>
+                      <td style="white-space:nowrap;">
                         <span class="erp-badge ${m.status === 'ativo' ? 'erp-badge--success' : 'erp-badge--neutral'}">
                           ${m.status === 'ativo' ? 'Ativo' : 'Inativo'}
                         </span>
