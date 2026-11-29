@@ -534,7 +534,7 @@ export class DashboardModule {
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
             <h2 class="erp-panel__title">Ranking de Lucro por Obra &amp; Peso na Carteira</h2>
-            <p class="erp-panel__desc">Apuramento conectado à base de dados (${escapeHtml(periodTag)}): clique numa linha para expandir as faturas e recebimentos dessa obra.</p>
+            <p class="erp-panel__desc">Apuramento financeiro em tempo real (${escapeHtml(periodTag)}): clique numa linha para expandir as faturas e recebimentos dessa obra.</p>
           </div>
           <div class="erp-rank-controls">
             <input type="search" id="dashRankSearch" class="erp-rank-search" placeholder="Filtrar obra ou cliente..." value="${escapeHtml(this.rankSearch)}" />

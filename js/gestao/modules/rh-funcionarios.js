@@ -1295,7 +1295,7 @@ export class RhFuncionariosModule {
           <span>
             <strong>Estado atual:</strong>
             <span class="erp-badge ${fatMeta.badgeCls}" style="margin:0 6px;">${escapeHtml(fatMeta.label)}</span>
-            ${fatMeta.latest?.restrictions ? ` · Condicionantes: <em>${escapeHtml(fatMeta.latest.restrictions)}</em>` : ' · Arquivo PDF ligado ao Storage &amp; Base de Dados.'}
+            ${fatMeta.latest?.restrictions ? ` · Condicionantes: <em>${escapeHtml(fatMeta.latest.restrictions)}</em>` : ' · Ficha médica associada ao registo do colaborador.'}
           </span>
         </div>
 
@@ -1355,7 +1355,7 @@ export class RhFuncionariosModule {
                     <div class="erp-dropzone" id="quickFatDropzone">
                       <input type="file" id="quickFatFileInput" accept=".pdf,image/*" style="display:none;">
                       <div class="erp-dropzone__title" id="quickFatDropTitle">Clique para selecionar ou arraste a FAT em PDF/Imagem</div>
-                      <div class="erp-dropzone__hint">O documento fica encriptado no Storage privado do colaborador</div>
+                      <div class="erp-dropzone__hint">Documento guardado de forma confidencial no dossiê do colaborador</div>
                     </div>
                   </div>
                 </div>
@@ -1513,7 +1513,7 @@ export class RhFuncionariosModule {
           });
 
           if (res) {
-            showToast('Exame médico (FAT) registado na base de dados.');
+            showToast('Exame médico (FAT) registado com sucesso.');
             this._openEmployeeMedicalModal(emp.id);
           } else if (btn) {
             btn.disabled = false;

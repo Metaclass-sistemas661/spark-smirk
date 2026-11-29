@@ -569,7 +569,7 @@ export class RhPagamentosModule {
       )}
 
       <div class="erp-smart-banner">
-        <span><strong>Automação mensal ativa:</strong> Alterações aqui guardam a regra contratual permanente do colaborador na base de dados para todos os meses futuros.</span>
+        <span><strong>Automação mensal ativa:</strong> Alterações aqui guardam a regra contratual permanente do colaborador para todos os meses futuros.</span>
       </div>
 
       ${
@@ -894,7 +894,7 @@ export class RhPagamentosModule {
 
     openModal({
       title: `Fechar Mês em Lote — ${formatMonthLabel(month)}`,
-      subtitle: 'Emissão automática usando as regras salariais permanentes guardadas na base de dados',
+      subtitle: 'Emissão automática usando as regras salariais permanentes de cada colaborador',
       size: 'wide',
       bodyHtml: `
         <div class="erp-smart-banner">
@@ -1048,7 +1048,7 @@ export class RhPagamentosModule {
 
     openModal({
       title: `Fecho Mensal Concluído — ${formatMonthLabel(month)}`,
-      subtitle: `${okCount} recibo(s) processado(s) · Caixa da Empresa atualizado na base de dados`,
+      subtitle: `${okCount} recibo(s) processado(s) · Caixa da Empresa atualizado automaticamente`,
       size: 'wide',
       bodyHtml: `
         <div class="erp-smart-banner" style="margin-bottom:14px;">
@@ -1573,7 +1573,7 @@ export class RhPagamentosModule {
           });
 
           if (res !== null) {
-            showToast(`Regra salarial permanente de ${emp.name} guardada na base de dados.`);
+            showToast(`Regra salarial permanente de ${emp.name} guardada com sucesso.`);
             closeModal();
           } else if (saveBtn) {
             saveBtn.disabled = false;

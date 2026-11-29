@@ -1007,7 +1007,7 @@ export class RelatoriosAvancadosModule {
   _openCashOpeningModal(cashSummary) {
     openModal({
       title: 'Definir Saldo Inicial do Caixa da Empresa',
-      subtitle: 'Base de tesouraria guardada no Supabase para somar com as Carteiras Contratadas',
+      subtitle: 'Saldo inicial da tesouraria para somar com as Carteiras Contratadas',
       bodyHtml: `
         <form id="cashOpeningForm">
           <div class="erp-form-grid">
@@ -1045,7 +1045,7 @@ export class RelatoriosAvancadosModule {
   _openNewCashMovementModal(state) {
     openModal({
       title: 'Novo Movimento Manual no Caixa da Empresa',
-      subtitle: 'Registe reforços de caixa, aportes ou outras despesas operacionais na base de dados',
+      subtitle: 'Registe reforços de caixa, aportes ou outras despesas operacionais da empresa',
       bodyHtml: `
         <form id="cashMovementForm">
           <div class="erp-form-grid">

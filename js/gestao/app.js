@@ -586,7 +586,7 @@ class ErpApp {
       if (items.length === 0) {
         dropdown.innerHTML = `<div class="erp-global-search-status">${
           loading
-            ? 'A pesquisar em toda a base de dados...'
+            ? 'A pesquisar em todo o sistema...'
             : `Nenhum registo encontrado para "${escapeHtml(queryStr)}".`
         }</div>`;
         dropdown.classList.add('is-open');
@@ -622,7 +622,7 @@ class ErpApp {
         .join('');
 
       dropdown.innerHTML = `
-        ${loading ? '<div class="erp-global-search-status">A sincronizar resultados completos do banco...</div>' : ''}
+        ${loading ? '<div class="erp-global-search-status">A carregar todos os resultados...</div>' : ''}
         ${sectionsHtml}
       `;
       dropdown.classList.add('is-open');
@@ -954,7 +954,7 @@ class ErpApp {
 
     openModal({
       title: isNegative ? 'Alerta Crítico: Caixa da Empresa Negativo' : 'Alerta de Caixa Baixo — Limite Atingido',
-      subtitle: 'Monitorização financeira automática · Configurado pelo Gestor na Base de Dados',
+      subtitle: 'Monitorização financeira automática · Regra configurada pela gestão',
       size: 'md',
       bodyHtml: `
         <div class="erp-smart-banner" style="border-left-color:var(--erp-danger);margin-bottom:14px;">

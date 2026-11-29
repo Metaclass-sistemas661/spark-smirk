@@ -103,7 +103,7 @@ export class ContaConfiguracoesModule {
               : `<div class="erp-account-notice erp-account-notice--ok">
                   ${ICONS.checkCircle}
                   <div>
-                    <strong>Email de recuperação sincronizado com a base de dados</strong>
+                    <strong>Email de recuperação verificado e ativo</strong>
                     <span>Os emails de recuperação de palavra-passe serão enviados para <b>${escapeHtml(recoveryEmail)}</b>.</span>
                   </div>
                 </div>`
@@ -115,7 +115,7 @@ export class ContaConfiguracoesModule {
         <div class="erp-panel__body" style="padding:24px 26px;">
           <!-- 1. Dados Cadastrais & Contacto -->
           <div class="erp-form-section">
-            <div class="erp-form-section__title">1. Identificação, Dados Cadastrais &amp; Contacto (Base de Dados)</div>
+            <div class="erp-form-section__title">1. Identificação, Dados Cadastrais &amp; Contacto</div>
             <div class="erp-account-identity-bar">
               <div class="erp-account-id-tile">
                 <div class="erp-account-id-tile__label">Identificador Login</div>
@@ -156,7 +156,7 @@ export class ContaConfiguracoesModule {
                     placeholder="nome@empresa.pt"
                   />
                   <span class="erp-field__hint">
-                    Ao guardar, o endereço fica associado ao seu perfil no Supabase para recuperação de conta.
+                    Ao guardar, o endereço fica associado à sua conta para recuperação segura de acesso.
                   </span>
                 </div>
 
@@ -221,10 +221,10 @@ export class ContaConfiguracoesModule {
               <div class="erp-form-error" id="accProfileError" hidden></div>
 
               <div class="erp-account-actions">
-                <span class="erp-cell-sub">Alterações ficam registadas em auditoria na base de dados.</span>
+                <span class="erp-cell-sub">Alterações ficam registadas no histórico de auditoria.</span>
                 <button type="submit" class="erp-btn erp-btn--primary" id="btnSaveAccountProfile">
                   ${ICONS.checkCircle}
-                  <span>Guardar Dados na Base de Dados</span>
+                  <span>Guardar Alterações</span>
                 </button>
               </div>
             </form>
@@ -283,7 +283,7 @@ export class ContaConfiguracoesModule {
               <div class="erp-form-error" id="accPasswordError" hidden></div>
 
               <div class="erp-account-actions">
-                <span class="erp-cell-sub">Encriptação Supabase Auth · Sessão permanece ativa</span>
+                <span class="erp-cell-sub">Palavra-passe encriptada · A sua sessão permanece ativa</span>
                 <button type="submit" class="erp-btn erp-btn--primary" id="btnSaveAccountPassword">
                   ${ICONS.checkCircle}
                   <span>Atualizar Palavra-passe</span>
@@ -306,7 +306,7 @@ export class ContaConfiguracoesModule {
                       }</strong>
                       <span>${
                         cashAlert.enabled
-                          ? `Monitorização ativa · Limite configurado na base de dados: ${escapeHtml(formatCurrency(cashAlert.minBalance))}`
+                          ? `Monitorização ativa · Limite mínimo definido: ${escapeHtml(formatCurrency(cashAlert.minBalance))}`
                           : 'Os pop-ups de aviso automático de caixa baixo estão pausados.'
                       }</span>
                     </div>
@@ -336,10 +336,10 @@ export class ContaConfiguracoesModule {
                     </div>
 
                     <div class="erp-account-actions">
-                      <span class="erp-cell-sub">Sincronizado diretamente com operacional.caixa_config</span>
+                      <span class="erp-cell-sub">Aplicado automaticamente a todos os movimentos de caixa</span>
                       <button type="submit" class="erp-btn erp-btn--primary" id="btnSaveCashAlertConfig">
                         ${ICONS.checkCircle}
-                        <span>Guardar Alerta na Base de Dados</span>
+                        <span>Guardar Alerta Financeiro</span>
                       </button>
                     </div>
                   </form>
@@ -468,7 +468,7 @@ export class ContaConfiguracoesModule {
         this.savingProfile = false;
         if (saveProfileBtn) {
           saveProfileBtn.disabled = false;
-          saveProfileBtn.querySelector('span').textContent = 'Guardar Dados na Base de Dados';
+          saveProfileBtn.querySelector('span').textContent = 'Guardar Alterações';
         }
       }
     });
@@ -650,7 +650,7 @@ export class ContaConfiguracoesModule {
           showToast(
             enabled
               ? `Alerta de Caixa Baixo guardado: avisar abaixo de ${formatCurrency(saved.minBalance)}.`
-              : 'Alerta automático de Caixa Baixo desativado na base de dados.'
+              : 'Alerta automático de Caixa Baixo desativado.'
           );
           if (typeof this.onCashAlertUpdated === 'function') {
             this.onCashAlertUpdated(saved);
@@ -662,7 +662,7 @@ export class ContaConfiguracoesModule {
         if (saveCashAlertBtn) {
           saveCashAlertBtn.disabled = false;
           const lbl = saveCashAlertBtn.querySelector('span');
-          if (lbl) lbl.textContent = 'Guardar Alerta na Base de Dados';
+          if (lbl) lbl.textContent = 'Guardar Alerta Financeiro';
         }
       }
     });
