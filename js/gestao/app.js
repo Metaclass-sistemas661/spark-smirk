@@ -8,6 +8,7 @@ import {
   currentYearMonth,
   escapeHtml,
   formatCurrency,
+  formatDatePT,
   getInitials,
   isValuesMasked,
   setValuesMasked,
@@ -42,6 +43,10 @@ const INACTIVITY_WARNING_MS = 10 * 60 * 1000; // 10 minutos sem atividade
 const INACTIVITY_GRACE_MS = 2 * 60 * 1000; // 2 minutos para confirmar
 const CASH_ALERT_SESSION_KEY = 'spark_erp_cash_alert_balance';
 const CASH_ALERT_DAILY_KEY = 'spark_erp_cash_alert_day';
+const ERP_RELEASE = {
+  version: 'v2.0',
+  updatedIsoDate: '2026-11-29',
+};
 
 const ROUTES = {
   dashboard: {
@@ -231,6 +236,15 @@ class ErpApp {
     this._restoreSidebarCollapse();
     this._restoreTheme();
     this._restorePrivacyMask();
+    this._syncReleaseFooter();
+    if (!this._releaseVisibilityBound) {
+      this._releaseVisibilityBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          this._syncReleaseFooter();
+        }
+      });
+    }
     this._bindAuthWatchers();
     this._bindInactivityWatch();
     this._renderOperatorInfo();
@@ -413,6 +427,43 @@ class ErpApp {
     if (!this._canAccessRoute(this.activeRoute)) {
       const firstAllowed = Object.keys(ROUTES).find((k) => this._canAccessRoute(k));
       this.activeRoute = firstAllowed || 'dashboard';
+    }
+  }
+
+  _syncReleaseFooter() {
+    const releaseEl = document.getElementById('erpFooterRelease');
+    const versionEl = document.getElementById('erpFooterVersion');
+    const textEl = document.getElementById('erpFooterReleaseText');
+    const quickVerEl = document.getElementById('erpQuickrailVersion');
+
+    const dateLabel = formatDatePT(ERP_RELEASE.updatedIsoDate);
+    const isReleaseDay = todayISO() <= ERP_RELEASE.updatedIsoDate;
+
+    if (versionEl) {
+      versionEl.textContent = ERP_RELEASE.version;
+    }
+    if (quickVerEl) {
+      quickVerEl.textContent = ERP_RELEASE.version;
+      quickVerEl.title = `Versão do Sistema ${ERP_RELEASE.version.replace(/^v/i, '')}`;
+    }
+
+    if (releaseEl && textEl) {
+      releaseEl.classList.toggle('is-release-day', isReleaseDay);
+      if (isReleaseDay) {
+        textEl.textContent = `Atualizado para ${ERP_RELEASE.version} em ${dateLabel}`;
+        releaseEl.title = `Sistema atualizado para ${ERP_RELEASE.version} em ${dateLabel}`;
+      } else {
+        textEl.textContent = `Última atualização: ${dateLabel}`;
+        releaseEl.title = `Sistema ${ERP_RELEASE.version} — Última atualização em ${dateLabel}`;
+      }
+    }
+
+    window.clearTimeout(this._releaseMidnightTimer);
+    if (isReleaseDay) {
+      const now = new Date();
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 150);
+      const waitMs = Math.min(24 * 60 * 60 * 1000, Math.max(1000, nextMidnight.getTime() - now.getTime()));
+      this._releaseMidnightTimer = window.setTimeout(() => this._syncReleaseFooter(), waitMs);
     }
   }
 
