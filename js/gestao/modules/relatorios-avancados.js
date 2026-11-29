@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════
    SPARK & SMIRK ERP — Relatórios Avançados & Caixa da Empresa
-   Sincronizado com Carteiras Contratadas, Faturas, RH e PDF
+   Sincronizado com Obras Contratadas, Faturas, RH e PDF
    ═══════════════════════════════════════════════════════════ */
 
 import { store } from '../core/store.js';
@@ -33,7 +33,7 @@ const TAX_MODE_LABELS = {
   misto: 'Misto (SS + Por Fora)',
   adiantamento: 'Adiantamento / Vale',
   fatura: 'Fatura / Materiais',
-  receita: 'Carteira Contratada',
+  receita: 'Obra / Empreitada',
   geral: 'Geral',
 };
 
@@ -81,7 +81,7 @@ export class RelatoriosAvancadosModule {
       const b = this.dateTo ? formatDatePT(this.dateTo) : 'Hoje';
       return `${a} até ${b}`;
     }
-    return 'Carteira Global & Histórico Completo';
+    return 'Volume Global & Histórico Completo';
   }
 
   _getFilterSummaryText(employees, projects, month) {
@@ -265,7 +265,7 @@ export class RelatoriosAvancadosModule {
           date: dt,
           projectLabel: `${proj.code} — ${proj.name}`,
           clientName: proj.clientName,
-          description: pay.description || 'Recebimento de Carteira Contratada',
+          description: pay.description || 'Recebimento de Obra',
           method: pay.method || 'Transferência Bancária',
           amount: Number(pay.amount) || 0,
         });
@@ -366,7 +366,7 @@ export class RelatoriosAvancadosModule {
         <div>
           <div class="erp-dash-banner__title">Relatórios Avançados &amp; Caixa da Empresa</div>
           <div class="erp-dash-banner__sub">
-            Sincronizado 100% com as <strong>Carteiras Contratadas</strong>: os recebimentos das obras entram em Caixa e os salários, vales e faturas abatem automaticamente.
+            Sincronizado 100% com as <strong>Obras Contratadas</strong>: os recebimentos dos clientes entram em Caixa e os salários, vales e faturas abatem automaticamente.
           </div>
         </div>
         <div class="erp-dash-banner__actions" style="flex-wrap:wrap;">
@@ -389,24 +389,24 @@ export class RelatoriosAvancadosModule {
         </div>
       </div>
 
-      <!-- KPIs Reconciliados (Carteira Contratada -> Entradas -> Abates -> Saldo em Caixa) -->
+      <!-- KPIs Reconciliados (Obras Contratadas -> Entradas -> Abates -> Saldo em Caixa) -->
       <div class="erp-kpi-grid">
         <div class="erp-kpi-card erp-kpi-card--primary">
           <div class="erp-kpi-card__head">
-            <span class="erp-kpi-card__label">Carteira Contratada Total</span>
+            <span class="erp-kpi-card__label">Obras Contratadas (c/ IVA)</span>
             <span class="erp-kpi-card__icon">${ICONS.building}</span>
           </div>
           <div class="erp-kpi-card__value">${escapeHtml(formatCurrency(cashSummary.portfolioContracted))}</div>
-          <div class="erp-kpi-card__meta">A receber em aberto: ${escapeHtml(formatCurrency(cashSummary.portfolioOpen))}</div>
+          <div class="erp-kpi-card__meta">Por receber de clientes: ${escapeHtml(formatCurrency(cashSummary.portfolioOpen))}</div>
         </div>
 
         <div class="erp-kpi-card erp-kpi-card--success">
           <div class="erp-kpi-card__head">
-            <span class="erp-kpi-card__label">Entradas no Caixa (Carteiras)</span>
+            <span class="erp-kpi-card__label">Recebido de Clientes (Obras)</span>
             <span class="erp-kpi-card__icon">${ICONS.checkCircle}</span>
           </div>
           <div class="erp-kpi-card__value" style="color:var(--erp-success);">+ ${escapeHtml(formatCurrency(isGlobalMode ? cashSummary.totalInflows : kpis.periodInflows))}</div>
-          <div class="erp-kpi-card__meta">Carteiras: ${escapeHtml(formatCurrency(cashSummary.portfolioReceived))}${cashSummary.manualInflows > 0 ? ` · Aportes: ${escapeHtml(formatCurrency(cashSummary.manualInflows))}` : ''}</div>
+          <div class="erp-kpi-card__meta">Obras: ${escapeHtml(formatCurrency(cashSummary.portfolioReceived))}${cashSummary.manualInflows > 0 ? ` · Aportes: ${escapeHtml(formatCurrency(cashSummary.manualInflows))}` : ''}</div>
         </div>
 
         <div class="erp-kpi-card erp-kpi-card--danger">
@@ -433,7 +433,7 @@ export class RelatoriosAvancadosModule {
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
             <h2 class="erp-panel__title">Filtros Inteligentes &amp; Sub-abas</h2>
-            <p class="erp-panel__desc">Mesmos dados da Visão Geral e Carteiras Contratadas — alterne entre Carteira Completa, Mês de Referência ou Filtros Avançados.</p>
+            <p class="erp-panel__desc">Mesmos dados da Visão Geral e das Obras Contratadas — alterne entre Volume Global, Mês de Referência ou Filtros Avançados.</p>
           </div>
           <div class="erp-subtabs">
             <button type="button" class="erp-subtab ${this.viewMode === 'overview' ? 'is-active' : ''}" data-rep-tab="overview">Resumo &amp; PDF</button>
@@ -441,7 +441,7 @@ export class RelatoriosAvancadosModule {
               Caixa da Empresa <span class="erp-subtab__badge">${dataset.cashRows.length}</span>
             </button>
             <button type="button" class="erp-subtab ${this.viewMode === 'saturdays' ? 'is-active' : ''}" data-rep-tab="saturdays">
-              RH, Sábados &amp; Carteiras <span class="erp-subtab__badge">${dataset.rhRows.length}</span>
+              RH, Sábados &amp; Recebimentos <span class="erp-subtab__badge">${dataset.rhRows.length}</span>
             </button>
           </div>
         </div>
@@ -449,7 +449,7 @@ export class RelatoriosAvancadosModule {
         <div class="erp-panel__body">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
             <div class="erp-pill-switch">
-              <button type="button" class="${this.periodMode === 'all' ? 'is-active' : ''}" data-rep-period-pill="all">Toda a Carteira &amp; Histórico</button>
+              <button type="button" class="${this.periodMode === 'all' ? 'is-active' : ''}" data-rep-period-pill="all">Todo o Histórico &amp; Obras</button>
               <button type="button" class="${this.periodMode === 'month' ? 'is-active' : ''}" data-rep-period-pill="month">Mês: ${escapeHtml(formatMonthLabel(month))}</button>
               <button type="button" class="${this.periodMode === 'year' ? 'is-active' : ''}" data-rep-period-pill="year">Ano: ${escapeHtml(this.yearFilter)}</button>
               <button type="button" class="${this.periodMode === 'range' ? 'is-active' : ''}" data-rep-period-pill="range">Intervalo de Datas</button>
@@ -500,7 +500,7 @@ export class RelatoriosAvancadosModule {
             </div>
 
             <div class="erp-field" ${this.showAdvancedFilters ? '' : 'hidden'}>
-              <label for="repProjFilter">Obra / Carteira Contratada</label>
+              <label for="repProjFilter">Obra / Empreitada</label>
               <select id="repProjFilter">
                 <option value="all">Todas as Obras</option>
                 ${(state.projects || []).map((p) => `<option value="${escapeHtml(p.code || p.id)}" ${this.projectFilter === (p.code || p.id) ? 'selected' : ''}>${escapeHtml(p.code)} — ${escapeHtml(p.name)}</option>`).join('')}
@@ -664,7 +664,7 @@ export class RelatoriosAvancadosModule {
             </label>
             <label class="erp-check-row">
               <input type="checkbox" data-pdf-sec="projects" ${this.pdfSections.projects ? 'checked' : ''}>
-              <span><strong>3. Faturas de Obras &amp; Carteiras</strong> (${invoiceRows.length} fatura(s) · ${inflowRows.length} entrada(s))</span>
+              <span><strong>3. Faturas &amp; Recebimentos de Obras</strong> (${invoiceRows.length} fatura(s) · ${inflowRows.length} entrada(s))</span>
             </label>
             <label class="erp-check-row">
               <input type="checkbox" data-pdf-sec="advances" ${this.pdfSections.advances ? 'checked' : ''}>
@@ -678,8 +678,8 @@ export class RelatoriosAvancadosModule {
       <section class="erp-panel">
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
-            <h3 class="erp-panel__title">Reconciliação: Carteiras Contratadas → Caixa da Empresa</h3>
-            <p class="erp-panel__desc">Alinhamento exato com os valores do Dashboard: é através dos recebimentos das Carteiras Contratadas que o dinheiro entra em Caixa.</p>
+            <h3 class="erp-panel__title">Reconciliação: Obras Contratadas → Caixa da Empresa</h3>
+            <p class="erp-panel__desc">Alinhamento exato com os valores do Dashboard: é através dos recebimentos de clientes nas obras que o dinheiro entra em Caixa.</p>
           </div>
           <span class="erp-badge erp-badge--success">100% Sincronizado com Dashboard</span>
         </div>
@@ -689,25 +689,25 @@ export class RelatoriosAvancadosModule {
               <tr>
                 <th>Rubrica Financeira</th>
                 <th>Origem no Sistema</th>
-                <th style="text-align:right">Global (Carteiras &amp; Caixa)</th>
+                <th style="text-align:right">Global (Obras &amp; Caixa)</th>
                 <th style="text-align:right">No Filtro (${escapeHtml(this._getPeriodLabel(month))})</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>Carteira Contratada c/ IVA (Total Obras)</strong></td>
+                <td><strong>Obras Contratadas c/ IVA (Total Adjudicado)</strong></td>
                 <td><span class="erp-cell-sub">Soma contratual de todas as obras</span></td>
                 <td style="text-align:right;font-weight:700;">${escapeHtml(formatCurrency(cashSummary.portfolioContracted))}</td>
                 <td style="text-align:right;color:var(--erp-text-muted);">—</td>
               </tr>
               <tr>
-                <td><strong>Saldo em Aberto nas Carteiras (Por Receber)</strong></td>
+                <td><strong>Por Receber de Clientes (Saldo em Aberto)</strong></td>
                 <td><span class="erp-cell-sub">Prestações ainda por liquidar pelos clientes</span></td>
                 <td style="text-align:right;font-weight:700;color:var(--erp-warning);">${escapeHtml(formatCurrency(cashSummary.portfolioOpen))}</td>
                 <td style="text-align:right;color:var(--erp-text-muted);">—</td>
               </tr>
               <tr>
-                <td><strong>(+) Dinheiro Recebido das Carteiras Contratadas</strong></td>
+                <td><strong>(+) Recebido de Clientes (Prestações Pagas)</strong></td>
                 <td><span class="erp-cell-sub">Prestações marcadas como Pagas nas Obras</span></td>
                 <td style="text-align:right;font-weight:700;color:var(--erp-success);">+ ${escapeHtml(formatCurrency(cashSummary.portfolioReceived))}</td>
                 <td style="text-align:right;font-weight:700;color:var(--erp-success);">+ ${escapeHtml(formatCurrency(inflowRows.reduce((s, r) => s + r.amount, 0)))}</td>
@@ -751,7 +751,7 @@ export class RelatoriosAvancadosModule {
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
             <h3 class="erp-panel__title">Últimas Entradas &amp; Abates no Caixa (${cashRows.length})</h3>
-            <p class="erp-panel__desc">Lista com scroll interno — recebimentos das carteiras, faturas, salários e adiantamentos.</p>
+            <p class="erp-panel__desc">Lista com scroll interno — recebimentos de clientes, faturas, salários e adiantamentos.</p>
           </div>
         </div>
         <div class="erp-table-wrap">
@@ -812,7 +812,7 @@ export class RelatoriosAvancadosModule {
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
             <h3 class="erp-panel__title">Livro de Caixa Empresarial — Entradas &amp; Saídas (${cashRows.length})</h3>
-            <p class="erp-panel__desc">Entradas das Carteiras Contratadas e abates automáticos de salários, vales e faturas.</p>
+            <p class="erp-panel__desc">Entradas das Obras Contratadas e abates automáticos de salários, vales e faturas.</p>
           </div>
         </div>
         ${
@@ -961,7 +961,7 @@ export class RelatoriosAvancadosModule {
       <section class="erp-panel">
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
-            <h3 class="erp-panel__title">Entradas no Caixa via Carteiras Contratadas (${inflowRows.length})</h3>
+            <h3 class="erp-panel__title">Recebimentos de Clientes nas Obras (${inflowRows.length})</h3>
             <p class="erp-panel__desc">Prestações liquidadas pelos clientes das obras que alimentam diretamente o Caixa da Empresa.</p>
           </div>
         </div>
@@ -970,7 +970,7 @@ export class RelatoriosAvancadosModule {
             <thead>
               <tr>
                 <th>Data</th>
-                <th>Obra / Carteira</th>
+                <th>Obra / Empreitada</th>
                 <th>Cliente</th>
                 <th>Prestação / Método</th>
                 <th style="text-align:right">Entrada (€)</th>
@@ -1048,14 +1048,14 @@ export class RelatoriosAvancadosModule {
   _openCashOpeningModal(cashSummary) {
     openModal({
       title: 'Definir Saldo Inicial do Caixa da Empresa',
-      subtitle: 'Saldo inicial da tesouraria para somar com as Carteiras Contratadas',
+      subtitle: 'Saldo inicial da tesouraria para somar com os recebimentos das obras',
       bodyHtml: `
         <form id="cashOpeningForm">
           <div class="erp-form-grid">
             <div class="erp-field erp-field--full">
               <label for="cashOpenAmt">Saldo Inicial / Base em Caixa (€) *</label>
               <input type="text" inputmode="numeric" data-currency-euro id="cashOpenAmt" value="${escapeHtml(cashSummary.openingBalance || 0)}" required>
-              <span class="erp-field__hint">Este valor soma aos recebimentos das Carteiras Contratadas e abate salários, vales e faturas.</span>
+              <span class="erp-field__hint">Este valor soma aos recebimentos de clientes das obras e abate salários, vales e faturas.</span>
             </div>
             <div class="erp-field erp-field--full">
               <label for="cashOpenNote">Nota / Referência Bancária</label>

@@ -3116,7 +3116,7 @@ function assertAdminDelegationAllowed(callerProfile, { targetRole, targetPerms =
                     const route = st === 'concluida' ? 'op-concluidas' : st === 'a_iniciar' ? 'op-iniciar' : 'op-andamento';
                     results.push({
                       group: 'projects',
-                      groupLabel: 'Obras / Carteiras',
+                      groupLabel: 'Obras & Empreitadas',
                       id: o.codigo_obra || o.id,
                       targetId: o.codigo_obra || o.id,
                       title: `${o.codigo_obra || ''} — ${o.nome_obra}`,

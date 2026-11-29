@@ -202,7 +202,7 @@ export class DashboardModule {
               : ''
           }
           <button type="button" class="erp-dash-viewtab ${this.dashView === 'charts' ? 'is-active' : ''}" data-dash-view="charts">
-            Gráficos &amp; Carteira
+            Gráficos &amp; Volume de Obras
           </button>
           <button type="button" class="erp-dash-viewtab ${this.dashView === 'operations' ? 'is-active' : ''}" data-dash-view="operations">
             Equipa &amp; Cobranças
@@ -223,7 +223,7 @@ export class DashboardModule {
             ? `
             <div class="erp-kpi-card erp-kpi-card--interactive ${this.dashView === 'ranking' ? 'is-focused' : ''}" data-dash-focus="ranking" title="Ver Ranking de Lucro &amp; Faturas por Obra">
               <div class="erp-kpi-card__head">
-                <span class="erp-kpi-card__label">Carteira Contratada c/ IVA</span>
+                <span class="erp-kpi-card__label">Obras Contratadas (c/ IVA)</span>
                 <span class="erp-kpi-card__icon">${ICONS.building}</span>
               </div>
               <div class="erp-kpi-card__value">${escapeHtml(formatCurrency(totalContracted))}</div>
@@ -232,7 +232,7 @@ export class DashboardModule {
 
             <div class="erp-kpi-card erp-kpi-card--interactive ${this.dashView === 'charts' ? 'is-focused' : ''}" data-dash-focus="charts" title="Ver Gráficos Financeiros e Parcelas em Aberto">
               <div class="erp-kpi-card__head">
-                <span class="erp-kpi-card__label">A Receber das Carteiras</span>
+                <span class="erp-kpi-card__label">Por Receber de Clientes</span>
                 <span class="erp-kpi-card__icon">${ICONS.clock}</span>
               </div>
               <div class="erp-kpi-card__value">${escapeHtml(formatCurrency(totalOpen))}</div>
@@ -535,7 +535,7 @@ export class DashboardModule {
       <section class="erp-panel">
         <div class="erp-panel__header">
           <div class="erp-panel__title-group">
-            <h2 class="erp-panel__title">Resultado Direto por Obra &amp; Peso na Carteira</h2>
+            <h2 class="erp-panel__title">Resultado Direto por Obra &amp; Peso no Volume Global</h2>
             <p class="erp-panel__desc">Recebimentos de clientes menos faturas e despesas alocadas à obra (${escapeHtml(periodTag)}). Custos gerais de RH e overheads são apurados em Caixa Real. Clique numa linha para expandir.</p>
           </div>
           <div class="erp-rank-controls">
@@ -546,7 +546,7 @@ export class DashboardModule {
             </div>
             <div class="erp-pill-switch">
               <button type="button" class="${this.rankSort === 'profit' ? 'is-active' : ''}" data-rank-sort="profit">Maior Lucro</button>
-              <button type="button" class="${this.rankSort === 'share' ? 'is-active' : ''}" data-rank-sort="share">% Carteira</button>
+              <button type="button" class="${this.rankSort === 'share' ? 'is-active' : ''}" data-rank-sort="share">% Volume</button>
               <button type="button" class="${this.rankSort === 'margin' ? 'is-active' : ''}" data-rank-sort="margin">Margem %</button>
             </div>
             <select class="erp-select-sm" id="dashRankStatusFilter" aria-label="Filtrar obras por estado">
@@ -575,7 +575,7 @@ export class DashboardModule {
               ? `<div class="erp-rank-strip__item">
                    <span class="erp-badge erp-badge--warning">1.º Lugar: ${escapeHtml(leader.proj.code)}</span>
                    <strong>${escapeHtml(formatCurrency(leader.netProfit))}</strong>
-                   <span class="erp-cell-sub">(${leader.portfolioSharePct.toFixed(1).replace('.', ',')}% da carteira)</span>
+                   <span class="erp-cell-sub">(${leader.portfolioSharePct.toFixed(1).replace('.', ',')}% do volume total)</span>
                  </div>`
               : ''
           }
@@ -591,7 +591,7 @@ export class DashboardModule {
                 <tr>
                   <th style="width:60px;">Pos.</th>
                   <th>Obra &amp; Cliente</th>
-                  <th>Peso na Carteira da Empresa</th>
+                  <th>Peso no Volume de Obras</th>
                   <th style="text-align:right">Entradas (${escapeHtml(this.rankPeriod === 'month' ? month : 'Total')})</th>
                   <th style="text-align:right">Saídas (Faturas/Desp.)</th>
                   <th style="text-align:right">Lucro Gerado</th>

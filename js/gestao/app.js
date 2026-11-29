@@ -614,7 +614,7 @@ class ErpApp {
             const route = proj.status === 'concluida' ? 'op-concluidas' : proj.status === 'a_iniciar' ? 'op-iniciar' : 'op-andamento';
             hits.push({
               group: 'projects',
-              groupLabel: 'Obras / Carteiras',
+              groupLabel: 'Obras & Empreitadas',
               id: proj.id,
               targetId: proj.id,
               title: `${proj.code} — ${proj.name}`,
