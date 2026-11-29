@@ -152,7 +152,9 @@ export class RelatoriosAvancadosModule {
         }
         if (this.taxFilter !== 'all' && m.taxMode !== this.taxFilter) return false;
         if (query) {
-          const hay = `${m.description || ''} ${m.category || ''} ${m.notes || ''} ${m.projectId || ''}`.toLowerCase();
+          const emp = empMap.get(m.employeeId);
+          const proj = projMap.get(normKey(m.projectId));
+          const hay = `${m.description || ''} ${m.category || ''} ${m.notes || ''} ${m.projectId || ''} ${emp?.name || ''} ${emp?.department || ''} ${proj?.name || ''} ${proj?.code || ''} ${proj?.clientName || ''}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
@@ -344,7 +346,7 @@ export class RelatoriosAvancadosModule {
     });
     const years = [...yearsSet].sort().reverse();
     const departments = [...new Set((state.employees || []).map((e) => e.department).filter(Boolean))].sort();
-    const isGlobalMode = this.periodMode === 'all' && this.employeeFilter === 'all' && this.deptFilter === 'all' && this.projectFilter === 'all' && this.flowFilter === 'all' && this.taxFilter === 'all' && !query;
+    const isGlobalMode = this.periodMode === 'all' && this.employeeFilter === 'all' && this.deptFilter === 'all' && this.projectFilter === 'all' && this.flowFilter === 'all' && this.taxFilter === 'all';
 
     container.innerHTML = `
       <div class="erp-dash-banner">

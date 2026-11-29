@@ -3,9 +3,19 @@
    Design Enterprise com sincronização completa Supabase + Auth
    ═══════════════════════════════════════════════════════════ */
 
-import { escapeHtml, formatDatePT, getInitials, isValidNIF } from '../core/formatters.js';
-import { ICONS, showToast } from '../core/ui.js';
-import { ROLE_LABELS } from '../../shared/permissions.js';
+import { store } from '../core/store.js';
+import {
+  computeCompanyCashSummary,
+  escapeHtml,
+  formatCurrency,
+  formatDatePT,
+  formatEuroInputValue,
+  getInitials,
+  isValidNIF,
+  parseCurrencyInput,
+} from '../core/formatters.js';
+import { applyEuroMaskToInput, ICONS, showToast } from '../core/ui.js';
+import { hasPermission, ROLE_LABELS } from '../../shared/permissions.js';
 import {
   authenticatedApiFetch,
   getSupabaseClient,
@@ -31,10 +41,12 @@ function formatAuditDate(isoValue) {
 }
 
 export class ContaConfiguracoesModule {
-  constructor({ onProfileUpdated } = {}) {
+  constructor({ onProfileUpdated, onCashAlertUpdated } = {}) {
     this.onProfileUpdated = onProfileUpdated;
+    this.onCashAlertUpdated = onCashAlertUpdated;
     this.savingProfile = false;
     this.savingPassword = false;
+    this.savingCashAlert = false;
   }
 
   render(container, { currentProfile = null, currentUser = null } = {}) {
@@ -56,6 +68,15 @@ export class ContaConfiguracoesModule {
     const showRecoveryWarning = !recoveryEmail;
     const isDarkTheme = document.documentElement.getAttribute('data-erp-theme') === 'dark';
     const isPrivacyMasked = document.documentElement.getAttribute('data-erp-values-masked') === 'true';
+    const state = store.getState();
+    const cashAlert = state.cashAlertConfig || { enabled: true, minBalance: 5000, frequency: 'ao_entrar' };
+    const canConfigureCashAlert =
+      hasPermission(profile, 'op_obras', 'pagamentos') ||
+      hasPermission(profile, 'rh_recibos', 'emitir') ||
+      hasPermission(profile, 'dashboard', 'valores');
+    const cashSummary = canConfigureCashAlert ? computeCompanyCashSummary(state) : null;
+    const isCashBelowThreshold =
+      Boolean(cashSummary) && cashAlert.enabled && cashSummary.currentBalance < cashAlert.minBalance;
 
     container.innerHTML = `
       <div class="erp-account-hero">
@@ -361,6 +382,74 @@ export class ContaConfiguracoesModule {
               </div>
             </div>
           </section>
+
+          ${
+            canConfigureCashAlert
+              ? `<section class="erp-panel">
+                  <div class="erp-panel__header">
+                    <div class="erp-panel__head-flex">
+                      <span class="erp-panel__icon erp-panel__icon--info">${ICONS.euro}</span>
+                      <div class="erp-panel__title-group">
+                        <h3 class="erp-panel__title">Alerta Inteligente de Caixa Baixo</h3>
+                        <p class="erp-panel__desc">
+                          Defina na base de dados o saldo mínimo de segurança da empresa para receber pop-up automático de alerta financeiro.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="erp-panel__body">
+                    <div class="erp-account-notice ${isCashBelowThreshold ? 'erp-account-notice--warn' : 'erp-account-notice--ok'}" style="margin-bottom:14px;">
+                      ${isCashBelowThreshold ? ICONS.alert : ICONS.checkCircle}
+                      <div>
+                        <strong>${
+                          isCashBelowThreshold
+                            ? `Alerta Ativo: Caixa Real (${escapeHtml(formatCurrency(cashSummary.currentBalance))}) está abaixo do mínimo configurado (${escapeHtml(formatCurrency(cashAlert.minBalance))})`
+                            : `Caixa Saudável: Saldo atual de ${escapeHtml(formatCurrency(cashSummary.currentBalance))}`
+                        }</strong>
+                        <span>${
+                          cashAlert.enabled
+                            ? `Monitorização ativa · Limite configurado: ${escapeHtml(formatCurrency(cashAlert.minBalance))}`
+                            : 'Os pop-ups de aviso automático de caixa baixo estão pausados.'
+                        }</span>
+                      </div>
+                    </div>
+
+                    <form id="formCashAlertConfig">
+                      <div class="erp-form-grid">
+                        <div class="erp-field erp-field--full">
+                          <label class="erp-check-inline" style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;">
+                            <input type="checkbox" id="cfgCashAlertEnabled" name="enabled" ${cashAlert.enabled ? 'checked' : ''} style="width:16px;height:16px;">
+                            <span>Ativar pop-up automático quando o Caixa da Empresa ficar abaixo do limite</span>
+                          </label>
+                        </div>
+                        <div class="erp-field">
+                          <label for="cfgCashAlertMin">Limite Mínimo de Caixa (€) *</label>
+                          <input type="text" id="cfgCashAlertMin" name="minBalance" inputmode="numeric" data-euro required value="${escapeHtml(formatEuroInputValue(cashAlert.minBalance))}" placeholder="Ex.: € 5 000,00">
+                          <span class="erp-field__hint">Se o saldo real cair abaixo deste valor, o gestor é avisado</span>
+                        </div>
+                        <div class="erp-field">
+                          <label for="cfgCashAlertFreq">Frequência do Pop-up de Alerta</label>
+                          <select id="cfgCashAlertFreq" name="frequency">
+                            <option value="ao_entrar" ${cashAlert.frequency === 'ao_entrar' ? 'selected' : ''}>Ao iniciar sessão e após abates/pagamentos</option>
+                            <option value="sempre" ${cashAlert.frequency === 'sempre' ? 'selected' : ''}>Sempre que abrir Dashboard, Obras ou Caixa</option>
+                            <option value="diario" ${cashAlert.frequency === 'diario' ? 'selected' : ''}>1 vez por dia (exceto se saldo ficar negativo)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div class="erp-account-actions" style="margin-top:14px;">
+                        <span class="erp-cell-sub">Sincronizado em operacional.caixa_config</span>
+                        <button type="submit" class="erp-btn erp-btn--primary" id="btnSaveCashAlertConfig">
+                          ${ICONS.checkCircle}
+                          <span>Guardar Alerta na Base de Dados</span>
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </section>`
+              : ''
+          }
         </div>
       </div>
     `;
@@ -593,6 +682,48 @@ export class ContaConfiguracoesModule {
           : 'Valores monetários visíveis no ecrã';
       }
       if (btn) btn.textContent = masked ? 'Mostrar Valores' : 'Ocultar Valores';
+    });
+
+    const cashMinInput = container.querySelector('#cfgCashAlertMin');
+    if (cashMinInput) applyEuroMaskToInput(cashMinInput);
+
+    const cashAlertForm = container.querySelector('#formCashAlertConfig');
+    const saveCashAlertBtn = container.querySelector('#btnSaveCashAlertConfig');
+    cashAlertForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (this.savingCashAlert) return;
+
+      const enabled = Boolean(container.querySelector('#cfgCashAlertEnabled')?.checked);
+      const minBalance = Math.max(0, parseCurrencyInput(cashMinInput?.value || '0'));
+      const frequency = container.querySelector('#cfgCashAlertFreq')?.value || 'ao_entrar';
+
+      this.savingCashAlert = true;
+      if (saveCashAlertBtn) {
+        saveCashAlertBtn.disabled = true;
+        saveCashAlertBtn.querySelector('span').textContent = 'A guardar...';
+      }
+
+      try {
+        const saved = await store.setCashAlertConfig({ enabled, minBalance, frequency });
+        if (saved) {
+          showToast(
+            enabled
+              ? `Alerta de Caixa Baixo guardado: avisar abaixo de ${formatCurrency(saved.minBalance)}.`
+              : 'Alerta automático de Caixa Baixo desativado na base de dados.'
+          );
+          if (typeof this.onCashAlertUpdated === 'function') {
+            this.onCashAlertUpdated(saved);
+          }
+          this.render(container, { currentProfile: profile });
+        }
+      } finally {
+        this.savingCashAlert = false;
+        if (saveCashAlertBtn) {
+          saveCashAlertBtn.disabled = false;
+          const lbl = saveCashAlertBtn.querySelector('span');
+          if (lbl) lbl.textContent = 'Guardar Alerta na Base de Dados';
+        }
+      }
     });
   }
 }

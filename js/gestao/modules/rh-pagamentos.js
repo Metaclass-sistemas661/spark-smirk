@@ -1027,30 +1027,69 @@ export class RhPagamentosModule {
     const batchOffTotal = chosenRows.reduce((s, r) => s + r.stats.offPayrollEarned, 0);
     const batchAdvancesTotal = chosenRows.reduce((s, r) => s + r.stats.advancesTotal, 0);
 
+    const cashBeforeBatch = Number((cashSummary.currentBalance + batchNetTotal).toFixed(2));
+    const cashConsumedPct =
+      cashBeforeBatch > 0
+        ? Math.min(999.9, (batchNetTotal / cashBeforeBatch) * 100)
+        : batchNetTotal > 0
+          ? 100
+          : 0;
+    const cashConsumedPctBar = Math.min(100, Math.max(0, cashConsumedPct));
+    const cashPctStr = `${cashConsumedPct.toFixed(1).replace('.', ',')}%`;
+    const impactColor =
+      cashSummary.currentBalance < 0 || cashConsumedPct >= 80
+        ? 'var(--erp-danger)'
+        : cashConsumedPct >= 45
+          ? 'var(--erp-warning)'
+          : 'var(--erp-success)';
+
+    const cashAlertCfg = latestState.cashAlertConfig || { enabled: true, minBalance: 5000 };
+    const isBelowMinAlert = cashAlertCfg.enabled && cashSummary.currentBalance < cashAlertCfg.minBalance;
+
     openModal({
-      title: `Relatório de Fecho do Mês — ${formatMonthLabel(month)}`,
+      title: `Fecho Mensal Concluído — ${formatMonthLabel(month)}`,
       subtitle: `${okCount} recibo(s) processado(s) · Caixa da Empresa atualizado na base de dados`,
       size: 'wide',
       bodyHtml: `
-        <div class="erp-smart-banner">
-          <span><strong>Fecho concluído com sucesso:</strong> Os pagamentos a funcionários foram abatidos automaticamente do Caixa da Empresa.</span>
+        <div class="erp-smart-banner" style="margin-bottom:14px;">
+          <span>
+            <strong>Foi pago ${escapeHtml(formatCurrency(batchNetTotal))} aos funcionários em ${escapeHtml(formatMonthLabel(month))}</strong>,
+            o que consumiu <strong style="color:${impactColor};">${cashPctStr}</strong> do Caixa da Empresa disponível antes do fecho (${escapeHtml(formatCurrency(cashBeforeBatch))}).
+          </span>
+        </div>
+
+        <div style="padding:14px 16px;border:1px solid var(--erp-border);border-radius:var(--erp-radius-md);background:var(--erp-surface-alt);margin-bottom:16px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
+            <span style="font-size:12.5px;font-weight:700;color:var(--erp-heading);">Impacto da Folha Salarial no Caixa da Empresa</span>
+            <strong style="font-size:14px;color:${impactColor};">${cashPctStr} consumido (${escapeHtml(formatCurrency(batchNetTotal))} de ${escapeHtml(formatCurrency(cashBeforeBatch))})</strong>
+          </div>
+          <div style="height:10px;border-radius:999px;background:var(--erp-bg);border:1px solid var(--erp-border);overflow:hidden;">
+            <div style="height:100%;width:${cashConsumedPctBar}%;background:${impactColor};transition:width 0.3s ease;"></div>
+          </div>
+          ${
+            isBelowMinAlert
+              ? `<div style="margin-top:8px;font-size:12px;font-weight:700;color:var(--erp-danger);">
+                   Alerta de Tesouraria: Após estes pagamentos, o saldo em caixa (${escapeHtml(formatCurrency(cashSummary.currentBalance))}) ficou abaixo do mínimo configurado (${escapeHtml(formatCurrency(cashAlertCfg.minBalance))}).
+                 </div>`
+              : ''
+          }
         </div>
 
         <div class="erp-summary-box" style="margin-bottom:16px;">
           <div>
-            <div class="erp-summary-item__label">Pago neste Fecho (${okCount} rec.)</div>
+            <div class="erp-summary-item__label">Pago a Funcionários (${okCount} rec.)</div>
             <div class="erp-summary-item__val erp-summary-item__val--danger">- ${escapeHtml(formatCurrency(batchNetTotal))}</div>
+          </div>
+          <div>
+            <div class="erp-summary-item__label">% Consumido do Caixa</div>
+            <div class="erp-summary-item__val" style="color:${impactColor};">${cashPctStr}</div>
           </div>
           <div>
             <div class="erp-summary-item__label">Sábados (${batchSatCount} sáb.)</div>
             <div class="erp-summary-item__val" style="color:var(--erp-accent-dark);">+ ${escapeHtml(formatCurrency(batchSatTotal))}</div>
           </div>
           <div>
-            <div class="erp-summary-item__label">Entradas no Mês</div>
-            <div class="erp-summary-item__val erp-summary-item__val--success">+ ${escapeHtml(formatCurrency(monthInflows))}</div>
-          </div>
-          <div>
-            <div class="erp-summary-item__label">Saldo Atual em Caixa</div>
+            <div class="erp-summary-item__label">Saldo Restante em Caixa</div>
             <div class="erp-summary-item__val" style="color:${cashSummary.currentBalance >= 0 ? 'var(--erp-success)' : 'var(--erp-danger)'};">${escapeHtml(formatCurrency(cashSummary.currentBalance))}</div>
           </div>
         </div>

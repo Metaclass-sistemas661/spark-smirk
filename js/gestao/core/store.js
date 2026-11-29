@@ -12,6 +12,7 @@ const pendingInvoicePayloads = new Map();
 const pendingContractPayloads = new Map();
 const pendingCertificatePayloads = new Map();
 const pendingEmployeeContractPayloads = new Map();
+const pendingMedicalExamPayloads = new Map();
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -215,6 +216,41 @@ export async function getEmployeeContractFile(id) {
   }
 }
 
+export async function saveEmployeeMedicalExamFile(id, file) {
+  if (!id || !file) throw new Error('Ficheiro da FAT inválido.');
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('O ficheiro da Ficha de Aptidão (FAT) excede o limite máximo de 10 MB.');
+  }
+  const base64 = await fileToBase64(file);
+  pendingMedicalExamPayloads.set(id, {
+    name: file.name,
+    type: file.type || 'application/pdf',
+    size: file.size,
+    base64,
+  });
+  return { id, name: file.name, type: file.type || 'application/pdf', size: file.size };
+}
+
+export async function getEmployeeMedicalExamFile(id) {
+  if (!id) return null;
+  try {
+    const res = await authenticatedApiFetch(`/api/erp/employee-medical-exams/${encodeURIComponent(id)}/file`, {
+      method: 'GET',
+    });
+    if (!res?.base64) return null;
+    return {
+      id: res.id,
+      name: res.name,
+      type: res.type || 'application/pdf',
+      size: res.size || 0,
+      data: base64ToArrayBuffer(res.base64),
+    };
+  } catch (err) {
+    showToast(err?.message || 'Não foi possível transferir o PDF da Ficha de Aptidão (FAT).', 'error');
+    return null;
+  }
+}
+
 export async function getCandidateCvFile(code) {
   if (!code) return null;
   try {
@@ -240,6 +276,7 @@ const EMPTY_STATE = {
   attendance: {},
   employeeAdvances: [],
   employeeContracts: [],
+  employeeMedicalExams: [],
   candidates: [],
   payslips: [],
   attachedReceipts: [],
@@ -251,6 +288,7 @@ const EMPTY_STATE = {
   cashMovements: [],
   cashOpeningBalance: 0,
   cashOpeningNote: '',
+  cashAlertConfig: { enabled: true, minBalance: 5000, frequency: 'ao_entrar' },
 };
 
 class ErpStore {
@@ -282,6 +320,7 @@ class ErpStore {
       attendance: snapshot?.attendance && typeof snapshot.attendance === 'object' ? snapshot.attendance : {},
       employeeAdvances: Array.isArray(snapshot?.employeeAdvances) ? snapshot.employeeAdvances : [],
       employeeContracts: Array.isArray(snapshot?.employeeContracts) ? snapshot.employeeContracts : [],
+      employeeMedicalExams: Array.isArray(snapshot?.employeeMedicalExams) ? snapshot.employeeMedicalExams : [],
       candidates: Array.isArray(snapshot?.candidates) ? snapshot.candidates : [],
       payslips: Array.isArray(snapshot?.payslips) ? snapshot.payslips : [],
       attachedReceipts: Array.isArray(snapshot?.attachedReceipts) ? snapshot.attachedReceipts : [],
@@ -293,6 +332,13 @@ class ErpStore {
       cashMovements: Array.isArray(snapshot?.cashMovements) ? snapshot.cashMovements : [],
       cashOpeningBalance: Number(snapshot?.cashOpeningBalance) || 0,
       cashOpeningNote: String(snapshot?.cashOpeningNote || ''),
+      cashAlertConfig: {
+        enabled: snapshot?.cashAlertConfig?.enabled !== false,
+        minBalance: Number(snapshot?.cashAlertConfig?.minBalance ?? 5000) || 0,
+        frequency: ['ao_entrar', 'sempre', 'diario'].includes(snapshot?.cashAlertConfig?.frequency)
+          ? snapshot.cashAlertConfig.frequency
+          : 'ao_entrar',
+      },
     };
   }
 
@@ -359,6 +405,7 @@ class ErpStore {
     delete this.state.attendance[id];
     this.state.employeeAdvances = (this.state.employeeAdvances || []).filter((a) => a.employeeId !== id);
     this.state.employeeContracts = (this.state.employeeContracts || []).filter((c) => c.employeeId !== id);
+    this.state.employeeMedicalExams = (this.state.employeeMedicalExams || []).filter((e) => e.employeeId !== id);
     this.state.payslips = this.state.payslips.filter((p) => p.employeeId !== id);
     this.state.attachedReceipts = (this.state.attachedReceipts || []).filter((r) => r.employeeId !== id);
     this._notify();
@@ -495,6 +542,22 @@ class ErpStore {
     );
   }
 
+  setCashAlertConfig({ enabled = true, minBalance = 5000, frequency = 'ao_entrar' } = {}) {
+    const clean = {
+      enabled: enabled !== false,
+      minBalance: Math.max(0, Number(minBalance) || 0),
+      frequency: ['ao_entrar', 'sempre', 'diario'].includes(frequency) ? frequency : 'ao_entrar',
+    };
+    this.state.cashAlertConfig = clean;
+    this._notify();
+    return this._syncMutation(
+      '/api/erp/cash-alert-config',
+      'PUT',
+      clean,
+      'Erro ao guardar a configuração de alerta de caixa baixo.'
+    );
+  }
+
   /* ── Adiantamentos Salariais (Vales) ── */
   addEmployeeAdvance(advance) {
     if (!Array.isArray(this.state.employeeAdvances)) {
@@ -568,6 +631,42 @@ class ErpStore {
       'DELETE',
       null,
       'Erro ao remover o contrato do funcionário na base de dados.'
+    );
+  }
+
+  /* ── Exames Médicos / FAT dos Funcionários (PDF + Base de Dados) ── */
+  addEmployeeMedicalExam(exam) {
+    if (!Array.isArray(this.state.employeeMedicalExams)) {
+      this.state.employeeMedicalExams = [];
+    }
+    this.state.employeeMedicalExams.unshift(exam);
+    this._notify();
+
+    const pending = pendingMedicalExamPayloads.get(exam.id);
+    pendingMedicalExamPayloads.delete(exam.id);
+
+    return this._syncMutation(
+      '/api/erp/employee-medical-exams',
+      'POST',
+      {
+        ...exam,
+        fileBase64: pending?.base64 || '',
+        fileName: pending?.name || exam.fileName || '',
+        fileType: pending?.type || exam.fileType || '',
+        fileSize: pending?.size || exam.fileSize || 0,
+      },
+      'Erro ao registar exame médico FAT na base de dados.'
+    );
+  }
+
+  deleteEmployeeMedicalExam(id) {
+    this.state.employeeMedicalExams = (this.state.employeeMedicalExams || []).filter((ex) => ex.id !== id);
+    this._notify();
+    return this._syncMutation(
+      `/api/erp/employee-medical-exams/${encodeURIComponent(id)}`,
+      'DELETE',
+      null,
+      'Erro ao remover o exame médico FAT da base de dados.'
     );
   }
 

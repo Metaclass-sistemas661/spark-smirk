@@ -2,7 +2,13 @@
    SPARK & SMIRK ERP — RH: Funcionários, Presenças & Relatório
    ═══════════════════════════════════════════════════════════ */
 
-import { store, saveEmployeeContractFile, getEmployeeContractFile } from '../core/store.js';
+import {
+  store,
+  saveEmployeeContractFile,
+  getEmployeeContractFile,
+  saveEmployeeMedicalExamFile,
+  getEmployeeMedicalExamFile,
+} from '../core/store.js';
 import {
   escapeHtml,
   formatCurrency,
@@ -23,6 +29,68 @@ function isSaturdayISO(dateISO) {
   const parts = String(dateISO || '').split('-').map(Number);
   if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return false;
   return new Date(parts[0], parts[1] - 1, parts[2]).getDay() === 6;
+}
+
+function addMonthsToIsoDate(isoDate, months) {
+  const parts = String(isoDate || todayISO()).split('-').map(Number);
+  if (parts.length !== 3 || !parts[0]) return '';
+  const dt = new Date(parts[0], (parts[1] || 1) - 1 + Number(months || 0), parts[2] || 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function getFatStatusMeta(examsForEmp = [], today = todayISO()) {
+  if (!Array.isArray(examsForEmp) || examsForEmp.length === 0) {
+    return { code: 'missing', label: 'FAT Pendente', badgeCls: 'erp-badge--warning', latest: null };
+  }
+  const sorted = [...examsForEmp].sort((a, b) =>
+    String(b.examDate || '').localeCompare(String(a.examDate || ''))
+  );
+  const latest = sorted[0];
+  if (latest.result === 'Inapto' || latest.result === 'Inapto Temporariamente') {
+    return {
+      code: 'expired',
+      label: `FAT ${latest.result}`,
+      badgeCls: 'erp-badge--danger',
+      latest,
+    };
+  }
+  if (latest.expiryDate) {
+    const tParts = today.split('-').map(Number);
+    const eParts = String(latest.expiryDate).split('-').map(Number);
+    if (eParts.length === 3 && eParts[0]) {
+      const tMs = Date.UTC(tParts[0], tParts[1] - 1, tParts[2]);
+      const eMs = Date.UTC(eParts[0], eParts[1] - 1, eParts[2]);
+      const diffDays = Math.round((eMs - tMs) / 86400000);
+      if (diffDays < 0) {
+        return {
+          code: 'expired',
+          label: `FAT Caducada (${Math.abs(diffDays)}d)`,
+          badgeCls: 'erp-badge--danger',
+          latest,
+        };
+      }
+      if (diffDays <= 30) {
+        return {
+          code: 'expiring',
+          label: `FAT Vence em ${diffDays}d`,
+          badgeCls: 'erp-badge--warning',
+          latest,
+        };
+      }
+      return {
+        code: 'valid',
+        label: `${latest.result === 'Apto com Condicionantes' ? 'FAT Condic.' : 'FAT Válida'} · ${formatDatePT(latest.expiryDate)}`,
+        badgeCls: latest.result === 'Apto com Condicionantes' ? 'erp-badge--warning' : 'erp-badge--success',
+        latest,
+      };
+    }
+  }
+  return {
+    code: 'valid',
+    label: `FAT ${latest.result || 'Registada'}`,
+    badgeCls: latest.result === 'Apto com Condicionantes' ? 'erp-badge--warning' : 'erp-badge--success',
+    latest,
+  };
 }
 
 const ATTENDANCE_LABELS = {
@@ -123,6 +191,7 @@ export class RhFuncionariosModule {
     this.selectedDate = todayISO();
     this.deptFilter = 'all';
     this.statusFilter = 'all';
+    this.fatFilter = 'all';
   }
 
   render(container, ctx) {
@@ -130,10 +199,30 @@ export class RhFuncionariosModule {
     const state = store.getState();
     const { month, search } = ctx;
     const query = (search || '').trim().toLowerCase();
+    const today = todayISO();
+    const allMedicalExams = state.employeeMedicalExams || [];
+
+    const empFatMap = new Map();
+    let fatExpiredOrExpiring = 0;
+    let fatMissing = 0;
+    state.employees.forEach((emp) => {
+      const empExams = allMedicalExams.filter((x) => x.employeeId === emp.id);
+      const fatMeta = getFatStatusMeta(empExams, today);
+      empFatMap.set(emp.id, { fatMeta, examsCount: empExams.length });
+      if (emp.status === 'ativo') {
+        if (fatMeta.code === 'expired' || fatMeta.code === 'expiring') fatExpiredOrExpiring += 1;
+        else if (fatMeta.code === 'missing') fatMissing += 1;
+      }
+    });
 
     const filtered = state.employees.filter((e) => {
       if (this.deptFilter !== 'all' && e.department !== this.deptFilter) return false;
       if (this.statusFilter !== 'all' && e.status !== this.statusFilter) return false;
+      if (this.fatFilter !== 'all') {
+        const metaCode = empFatMap.get(e.id)?.fatMeta?.code || 'missing';
+        if (this.fatFilter === 'alert' && !['expired', 'expiring', 'missing'].includes(metaCode)) return false;
+        if (this.fatFilter !== 'alert' && metaCode !== this.fatFilter) return false;
+      }
       if (query) {
         const hay = `${e.name} ${e.role} ${e.department} ${e.nif} ${e.email}`.toLowerCase();
         if (!hay.includes(query)) return false;
@@ -183,11 +272,11 @@ export class RhFuncionariosModule {
 
         <div class="erp-kpi-card">
           <div class="erp-kpi-card__head">
-            <span class="erp-kpi-card__label">Contratos &amp; Dossiê RH</span>
-            <span class="erp-kpi-card__icon">${ICONS.paperclip}</span>
+            <span class="erp-kpi-card__label">Contratos &amp; Medicina FAT</span>
+            <span class="erp-kpi-card__icon">${ICONS.heartPulse}</span>
           </div>
-          <div class="erp-kpi-card__value">${totalContractsCount} PDF</div>
-          <div class="erp-kpi-card__meta">Documentos contratuais arquivados</div>
+          <div class="erp-kpi-card__value">${allMedicalExams.length} FAT · ${totalContractsCount} Ctr</div>
+          <div class="erp-kpi-card__meta">${fatExpiredOrExpiring > 0 || fatMissing > 0 ? `${fatExpiredOrExpiring} caduc./vencer · ${fatMissing} sem FAT` : 'Todos os ativos com FAT válida'}</div>
         </div>
       </div>
 
@@ -275,8 +364,16 @@ export class RhFuncionariosModule {
             <option value="ativo" ${this.statusFilter === 'ativo' ? 'selected' : ''}>Ativos</option>
             <option value="inativo" ${this.statusFilter === 'inativo' ? 'selected' : ''}>Inativos</option>
           </select>
+          <select class="erp-select-sm" id="filterFatStatus">
+            <option value="all" ${this.fatFilter === 'all' ? 'selected' : ''}>Todas as FAT Médicas</option>
+            <option value="alert" ${this.fatFilter === 'alert' ? 'selected' : ''}>FAT em Alerta / Pendente</option>
+            <option value="expired" ${this.fatFilter === 'expired' ? 'selected' : ''}>FAT Caducada / Inapto</option>
+            <option value="expiring" ${this.fatFilter === 'expiring' ? 'selected' : ''}>FAT A Vencer (≤ 30d)</option>
+            <option value="missing" ${this.fatFilter === 'missing' ? 'selected' : ''}>Sem FAT Registada</option>
+            <option value="valid" ${this.fatFilter === 'valid' ? 'selected' : ''}>FAT Válida</option>
+          </select>
         </div>
-        <span class="erp-cell-sub">Cadastro, contratos e assiduidade de ${escapeHtml(formatMonthLabel(month))} · Ordenados e pagamentos geridos na aba Ordenados &amp; Pagamentos</span>
+        <span class="erp-cell-sub">Cadastro, contratos, exames FAT e assiduidade de ${escapeHtml(formatMonthLabel(month))}</span>
       </div>
 
       ${
@@ -302,6 +399,10 @@ export class RhFuncionariosModule {
                   const empContractsCount = (store.getState().employeeContracts || []).filter(
                     (c) => c.employeeId === emp.id
                   ).length;
+                  const empFatExams = (store.getState().employeeMedicalExams || []).filter(
+                    (x) => x.employeeId === emp.id
+                  );
+                  const fatMeta = getFatStatusMeta(empFatExams);
                   const remLabel = REMUNERATION_LABELS[stats.remunerationType] || 'Fixo Mensal';
                   return `
                   <tr>
@@ -321,7 +422,10 @@ export class RhFuncionariosModule {
                     <td>
                       <div class="erp-cell-title">${escapeHtml(emp.department)}</div>
                       <div class="erp-cell-sub">${escapeHtml(emp.contractType)} · Adm. ${escapeHtml(formatDatePT(emp.admissionDate))} · ${escapeHtml(remLabel)}</div>
-                      ${empContractsCount > 0 ? `<div style="margin-top:4px;"><span class="erp-badge erp-badge--info">${empContractsCount} contrato(s) PDF</span></div>` : ''}
+                      <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;">
+                        ${empContractsCount > 0 ? `<span class="erp-badge erp-badge--info">${empContractsCount} contrato(s) PDF</span>` : ''}
+                        <span class="erp-badge ${fatMeta.badgeCls}" title="Ficha de Aptidão para o Trabalho (Medicina do Trabalho)">${escapeHtml(fatMeta.label)}</span>
+                      </div>
                     </td>
                     <td>
                       <div style="display:flex;gap:4px;flex-wrap:nowrap;margin-bottom:4px;">
@@ -338,6 +442,7 @@ export class RhFuncionariosModule {
                     </td>
                     <td>
                       <div class="erp-row-actions">
+                        <button type="button" class="erp-icon-btn" title="Exames Médicos / FAT (Medicina do Trabalho)" data-emp-fat="${escapeHtml(emp.id)}">${ICONS.heartPulse}</button>
                         <button type="button" class="erp-icon-btn" title="Contratos de Trabalho (PDF)" data-emp-contracts="${escapeHtml(emp.id)}">${ICONS.paperclip}</button>
                         <button type="button" class="erp-icon-btn" title="Calendário Mensal" data-emp-calendar="${escapeHtml(emp.id)}">${ICONS.calendar}</button>
                         ${!this._can || this._can('rh_funcionarios', 'editar') ? `<button type="button" class="erp-icon-btn" title="Editar Funcionário" data-emp-edit="${escapeHtml(emp.id)}">${ICONS.edit}</button>` : ''}
@@ -361,7 +466,14 @@ export class RhFuncionariosModule {
       this.statusFilter = e.target.value;
       store._commit();
     });
+    target.querySelector('#filterFatStatus')?.addEventListener('change', (e) => {
+      this.fatFilter = e.target.value;
+      store._commit();
+    });
 
+    target.querySelectorAll('[data-emp-fat]').forEach((btn) => {
+      btn.addEventListener('click', () => this._openEmployeeMedicalModal(btn.dataset.empFat));
+    });
     target.querySelectorAll('[data-emp-contracts]').forEach((btn) => {
       btn.addEventListener('click', () => this._openEmployeeContractsModal(btn.dataset.empContracts));
     });
@@ -1145,6 +1257,317 @@ export class RhFuncionariosModule {
 
   async _downloadEmployeeContractById(contractId) {
     const record = await getEmployeeContractFile(contractId);
+    if (!record) return;
+
+    const blob = new window.Blob([record.data], { type: record.type });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = record.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  }
+
+  _openEmployeeMedicalModal(empId) {
+    const state = store.getState();
+    const emp = state.employees.find((e) => e.id === empId);
+    if (!emp) return;
+
+    const exams = (state.employeeMedicalExams || [])
+      .filter((ex) => ex.employeeId === emp.id)
+      .sort((a, b) => String(b.examDate || '').localeCompare(String(a.examDate || '')));
+
+    const canEdit = !this._can || this._can('rh_funcionarios', 'editar') || this._can('rh_funcionarios', 'criar');
+    const canDelete = !this._can || this._can('rh_funcionarios', 'excluir') || this._can('rh_funcionarios', 'editar');
+    const fatMeta = getFatStatusMeta(exams);
+    let selectedFatFile = null;
+    const defaultExamDate = todayISO();
+    const defaultExpiryDate = addMonthsToIsoDate(defaultExamDate, 12);
+
+    openModal({
+      title: `Medicina do Trabalho (FAT) — ${emp.name}`,
+      subtitle: 'Ficha de Aptidão para o Trabalho · Lei n.º 102/2009 (Portugal)',
+      size: 'wide',
+      bodyHtml: `
+        <div class="erp-smart-banner" style="margin-bottom:14px;">
+          <span>
+            <strong>Estado atual:</strong>
+            <span class="erp-badge ${fatMeta.badgeCls}" style="margin:0 6px;">${escapeHtml(fatMeta.label)}</span>
+            ${fatMeta.latest?.restrictions ? ` · Condicionantes: <em>${escapeHtml(fatMeta.latest.restrictions)}</em>` : ' · Arquivo PDF ligado ao Storage &amp; Base de Dados.'}
+          </span>
+        </div>
+
+        ${
+          canEdit
+            ? `<form id="empFatQuickForm" class="erp-form-section" style="margin-bottom:16px;">
+                <div class="erp-form-section__title">Registar Novo Exame Médico / Anexar FAT</div>
+                <div class="erp-form-grid">
+                  <div class="erp-field">
+                    <label for="fatExamType">Tipo de Exame (PT) *</label>
+                    <select id="fatExamType">
+                      <option value="Periódico">Exame Periódico</option>
+                      <option value="Admissão">Exame de Admissão</option>
+                      <option value="Ocasional">Exame Ocasional (Regresso/Alteração)</option>
+                    </select>
+                  </div>
+                  <div class="erp-field">
+                    <label for="fatResult">Resultado Clínico (FAT) *</label>
+                    <select id="fatResult">
+                      <option value="Apto">Apto</option>
+                      <option value="Apto com Condicionantes">Apto com Condicionantes</option>
+                      <option value="Inapto Temporariamente">Inapto Temporariamente</option>
+                      <option value="Inapto">Inapto</option>
+                    </select>
+                  </div>
+                  <div class="erp-field">
+                    <label for="fatExamDate">Data do Exame *</label>
+                    <input type="date" id="fatExamDate" required value="${escapeHtml(defaultExamDate)}">
+                  </div>
+                  <div class="erp-field">
+                    <label for="fatPeriodicity">Periodicidade Legal (Validade)</label>
+                    <select id="fatPeriodicity">
+                      <option value="12" selected>1 Ano (≥ 50 anos ou Trabalho em Altura/Risco)</option>
+                      <option value="24">2 Anos (Regra Geral — &lt; 50 anos)</option>
+                      <option value="6">6 Meses (Vigilância / Condicionado)</option>
+                      <option value="custom">Data Personalizada</option>
+                    </select>
+                  </div>
+                  <div class="erp-field">
+                    <label for="fatExpiryDate">Válido Até</label>
+                    <input type="date" id="fatExpiryDate" value="${escapeHtml(defaultExpiryDate)}">
+                  </div>
+                  <div class="erp-field">
+                    <label for="fatClinic">Entidade / Clínica Medicina do Trabalho</label>
+                    <input type="text" id="fatClinic" placeholder="Ex.: Medis / HST / Clínica Segurança no Trabalho">
+                  </div>
+                  <div class="erp-field">
+                    <label for="fatDoctor">Médico do Trabalho</label>
+                    <input type="text" id="fatDoctor" placeholder="Nome / Cédula Ordem dos Médicos">
+                  </div>
+                  <div class="erp-field">
+                    <label for="fatRestrictions">Condicionantes / Recomendações (se aplicável)</label>
+                    <input type="text" id="fatRestrictions" placeholder="Ex.: Evitar altura > 2m, usar proteção auditiva">
+                  </div>
+                  <div class="erp-field erp-field--full">
+                    <label>Anexo da Ficha de Aptidão — FAT Assinada (PDF ou Imagem até 10 MB)</label>
+                    <div class="erp-dropzone" id="quickFatDropzone">
+                      <input type="file" id="quickFatFileInput" accept=".pdf,image/*" style="display:none;">
+                      <div class="erp-dropzone__title" id="quickFatDropTitle">Clique para selecionar ou arraste a FAT em PDF/Imagem</div>
+                      <div class="erp-dropzone__hint">O documento fica encriptado no Storage privado do colaborador</div>
+                    </div>
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+                  <button type="submit" class="erp-btn erp-btn--primary erp-btn--sm" id="btnSaveQuickFat">
+                    ${ICONS.plus}<span>Guardar Exame Médico FAT</span>
+                  </button>
+                </div>
+              </form>`
+            : ''
+        }
+
+        <div class="erp-form-section">
+          <div class="erp-form-section__title">Histórico de Fichas de Aptidão (${exams.length})</div>
+          ${
+            exams.length === 0
+              ? '<div class="erp-empty" style="padding:22px 14px;"><div class="erp-empty__title">Sem exames médicos FAT registados</div><p>Registe acima o exame de admissão ou periódico do colaborador.</p></div>'
+              : `
+            <div class="erp-table-wrap">
+              <table class="erp-table">
+                <thead>
+                  <tr>
+                    <th>Tipo &amp; Data</th>
+                    <th>Resultado &amp; Validade</th>
+                    <th>Entidade / Médico</th>
+                    <th>Documento FAT</th>
+                    <th style="text-align:right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${exams
+                    .map((ex) => {
+                      const exStatus = getFatStatusMeta([ex]);
+                      return `
+                    <tr>
+                      <td>
+                        <div class="erp-cell-title">${escapeHtml(ex.examType || 'Periódico')}</div>
+                        <div class="erp-cell-sub">Realizado: ${escapeHtml(formatDatePT(ex.examDate))}</div>
+                      </td>
+                      <td>
+                        <span class="erp-badge ${exStatus.badgeCls}">${escapeHtml(ex.result || 'Apto')}</span>
+                        <div class="erp-cell-sub" style="margin-top:3px;">${ex.expiryDate ? `Validade: ${escapeHtml(formatDatePT(ex.expiryDate))}` : 'Sem validade definida'}</div>
+                        ${ex.restrictions ? `<div class="erp-cell-sub" style="color:var(--erp-warning);">${escapeHtml(ex.restrictions)}</div>` : ''}
+                      </td>
+                      <td>
+                        <div class="erp-cell-title">${escapeHtml(ex.clinic || '—')}</div>
+                        <div class="erp-cell-sub">${escapeHtml(ex.doctorName || 'Médico do Trabalho')}</div>
+                      </td>
+                      <td>
+                        ${
+                          ex.hasFile
+                            ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <button type="button" class="erp-btn erp-btn--outline erp-btn--sm" data-emp-fat-view="${escapeHtml(ex.id)}">${ICONS.eye}<span>Ver FAT</span></button>
+                                <button type="button" class="erp-icon-btn" data-emp-fat-dl="${escapeHtml(ex.id)}" title="Descarregar FAT">${ICONS.download}</button>
+                              </div>`
+                            : '<span class="erp-badge erp-badge--neutral">Sem PDF</span>'
+                        }
+                      </td>
+                      <td style="text-align:right">
+                        ${canDelete ? `<button type="button" class="erp-icon-btn erp-icon-btn--danger" data-emp-fat-del="${escapeHtml(ex.id)}" title="Remover Exame FAT">${ICONS.trash}</button>` : '—'}
+                      </td>
+                    </tr>`;
+                    })
+                    .join('')}
+                </tbody>
+              </table>
+            </div>`
+          }
+        </div>
+      `,
+      footerHtml: `<button type="button" class="erp-btn erp-btn--outline" data-modal-close>Fechar</button>`,
+      onMount: (modal) => {
+        const examDateInput = modal.querySelector('#fatExamDate');
+        const periodicitySelect = modal.querySelector('#fatPeriodicity');
+        const expiryInput = modal.querySelector('#fatExpiryDate');
+
+        const syncExpiry = () => {
+          if (!examDateInput || !periodicitySelect || !expiryInput) return;
+          if (periodicitySelect.value === 'custom') return;
+          expiryInput.value = addMonthsToIsoDate(examDateInput.value, Number(periodicitySelect.value));
+        };
+        examDateInput?.addEventListener('change', syncExpiry);
+        periodicitySelect?.addEventListener('change', syncExpiry);
+        expiryInput?.addEventListener('input', () => {
+          if (periodicitySelect) periodicitySelect.value = 'custom';
+        });
+
+        const dropzone = modal.querySelector('#quickFatDropzone');
+        const fileInput = modal.querySelector('#quickFatFileInput');
+        const dropTitle = modal.querySelector('#quickFatDropTitle');
+
+        const handleFatFile = (f) => {
+          if (!f) return;
+          if (f.size > 10 * 1024 * 1024) {
+            showToast('O ficheiro FAT excede o limite de 10 MB.', 'danger');
+            return;
+          }
+          selectedFatFile = f;
+          if (dropTitle) {
+            dropTitle.textContent = `Selecionado: ${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`;
+          }
+        };
+
+        dropzone?.addEventListener('click', () => fileInput?.click());
+        fileInput?.addEventListener('change', (e) => handleFatFile(e.target.files?.[0]));
+        dropzone?.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          dropzone.classList.add('is-dragover');
+        });
+        dropzone?.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
+        dropzone?.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dropzone.classList.remove('is-dragover');
+          handleFatFile(e.dataTransfer?.files?.[0]);
+        });
+
+        modal.querySelector('#empFatQuickForm')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = modal.querySelector('#btnSaveQuickFat');
+          if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'A guardar...';
+          }
+          const examId = generateId('FAT');
+          let fileMeta = { name: '', type: '', size: 0 };
+          if (selectedFatFile) {
+            try {
+              fileMeta = await saveEmployeeMedicalExamFile(examId, selectedFatFile);
+            } catch (err) {
+              if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Guardar Exame Médico FAT';
+              }
+              showToast(err?.message || 'Erro ao preparar o ficheiro PDF da FAT.', 'danger');
+              return;
+            }
+          }
+
+          const res = await store.addEmployeeMedicalExam({
+            id: examId,
+            employeeId: emp.id,
+            examType: modal.querySelector('#fatExamType').value,
+            result: modal.querySelector('#fatResult').value,
+            examDate: examDateInput?.value || todayISO(),
+            expiryDate: expiryInput?.value || '',
+            clinic: modal.querySelector('#fatClinic').value.trim(),
+            doctorName: modal.querySelector('#fatDoctor').value.trim(),
+            restrictions: modal.querySelector('#fatRestrictions').value.trim(),
+            notes: '',
+            fileName: fileMeta.name,
+            fileType: fileMeta.type,
+            fileSize: fileMeta.size,
+            hasFile: Boolean(selectedFatFile),
+            createdAt: todayISO(),
+          });
+
+          if (res) {
+            showToast('Exame médico (FAT) registado na base de dados.');
+            this._openEmployeeMedicalModal(emp.id);
+          } else if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Guardar Exame Médico FAT';
+          }
+        });
+
+        modal.querySelectorAll('[data-emp-fat-view]').forEach((btn) => {
+          btn.addEventListener('click', () => this._previewEmployeeMedicalExamById(btn.dataset.empFatView));
+        });
+        modal.querySelectorAll('[data-emp-fat-dl]').forEach((btn) => {
+          btn.addEventListener('click', () => this._downloadEmployeeMedicalExamById(btn.dataset.empFatDl));
+        });
+        modal.querySelectorAll('[data-emp-fat-del]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            confirmAction({
+              title: 'Remover Exame Médico (FAT)',
+              message: 'Tem a certeza de que pretende eliminar este registo de Ficha de Aptidão?',
+              onConfirm: () => {
+                store.deleteEmployeeMedicalExam(btn.dataset.empFatDel);
+                showToast('Exame médico FAT removido.');
+                this._openEmployeeMedicalModal(emp.id);
+              },
+            });
+          });
+        });
+      },
+    });
+  }
+
+  async _previewEmployeeMedicalExamById(examId) {
+    const record = await getEmployeeMedicalExamFile(examId);
+    if (!record) return;
+
+    const blob = new window.Blob([record.data], { type: record.type });
+    const url = window.URL.createObjectURL(blob);
+    const isPdf = (record.type || '').includes('pdf') || record.name.toLowerCase().endsWith('.pdf');
+
+    openModal({
+      title: `Ficha de Aptidão (FAT) — ${record.name}`,
+      subtitle: `${Math.max(1, Math.round(record.size / 1024))} KB`,
+      size: 'wide',
+      bodyHtml: isPdf
+        ? `<iframe class="erp-attachment-preview" src="${url}" title="Pré-visualização FAT"></iframe>`
+        : `<img class="erp-attachment-img" src="${url}" alt="Ficha de Aptidão para o Trabalho">`,
+      footerHtml: `
+        <button type="button" class="erp-btn erp-btn--outline" data-modal-close>Fechar</button>
+        <a href="${url}" download="${escapeHtml(record.name)}" class="erp-btn erp-btn--primary">${ICONS.download}<span>Descarregar FAT</span></a>
+      `,
+    });
+  }
+
+  async _downloadEmployeeMedicalExamById(examId) {
+    const record = await getEmployeeMedicalExamFile(examId);
     if (!record) return;
 
     const blob = new window.Blob([record.data], { type: record.type });

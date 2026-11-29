@@ -4,12 +4,16 @@
 
 import { store } from './core/store.js';
 import {
+  computeCompanyCashSummary,
   currentYearMonth,
+  escapeHtml,
+  formatCurrency,
   getInitials,
   isValuesMasked,
   setValuesMasked,
+  todayISO,
 } from './core/formatters.js';
-import { confirmAction, showToast } from './core/ui.js';
+import { closeModal, confirmAction, ICONS, openModal, showToast } from './core/ui.js';
 import { DashboardModule } from './modules/dashboard.js';
 import { RelatoriosAvancadosModule } from './modules/relatorios-avancados.js';
 import { RhFuncionariosModule } from './modules/rh-funcionarios.js';
@@ -33,7 +37,10 @@ import {
 
 const SIDEBAR_COLLAPSE_KEY = 'spark_erp_sidebar_collapsed';
 const ERP_THEME_KEY = 'spark_erp_theme';
-const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutos de inatividade
+const INACTIVITY_WARNING_MS = 10 * 60 * 1000; // 10 minutos sem atividade
+const INACTIVITY_GRACE_MS = 2 * 60 * 1000; // 2 minutos para confirmar
+const CASH_ALERT_SESSION_KEY = 'spark_erp_cash_alert_balance';
+const CASH_ALERT_DAILY_KEY = 'spark_erp_cash_alert_day';
 
 const ROUTES = {
   dashboard: {
@@ -193,6 +200,9 @@ class ErpApp {
         this._applyPermissionsUi();
         this.render();
       },
+      onCashAlertUpdated: () => {
+        this._evaluateCashLowAlert({ force: true });
+      },
     });
   }
 
@@ -245,6 +255,7 @@ class ErpApp {
         this.activeRoute = nextRoute;
         this._closeMobileSidebar();
         this.render();
+        this._evaluateCashLowAlert({ onNavigate: true });
       });
     });
 
@@ -334,8 +345,12 @@ class ErpApp {
       this.adminUtilizadores.fetchUsers({ silent: true });
     }
 
-    store.subscribe(() => this.render());
+    store.subscribe(() => {
+      this.render();
+      this._evaluateCashLowAlert({ onMutation: true });
+    });
     this.render();
+    window.setTimeout(() => this._evaluateCashLowAlert({ onBoot: true }), 450);
   }
 
   _canAccessRoute(routeKey) {
@@ -494,21 +509,263 @@ class ErpApp {
   }
 
   _bindInactivityWatch() {
-    let inactivityTimer = null;
-    const resetTimer = () => {
-      if (inactivityTimer) {
-        window.clearTimeout(inactivityTimer);
+    let warningTimer = null;
+    let countdownInterval = null;
+    let warningOpen = false;
+    let lastActivityHeartbeat = Date.now();
+    let lastThrottleReset = 0;
+
+    const removeOverlay = () => {
+      warningOpen = false;
+      if (countdownInterval) {
+        window.clearInterval(countdownInterval);
+        countdownInterval = null;
       }
-      inactivityTimer = window.setTimeout(async () => {
-        await signOutUser();
-        window.location.replace('/login/?reason=timeout');
-      }, INACTIVITY_TIMEOUT_MS);
+      document.getElementById('erpInactivityOverlay')?.remove();
     };
 
-    ['mousedown', 'keydown', 'scroll', 'touchstart'].forEach((evt) => {
+    const executeTimeoutLogout = async () => {
+      removeOverlay();
+      try {
+        await authenticatedApiFetch('/api/erp/session/timeout', {
+          method: 'POST',
+          body: { idleMinutes: 10, graceMinutes: 2 },
+        });
+      } catch {
+        // Segue sempre para logout seguro mesmo se rede falhar
+      }
+      await signOutUser();
+      window.location.replace('/login/?reason=timeout');
+    };
+
+    const showInactivityWarning = () => {
+      if (warningOpen) return;
+      warningOpen = true;
+      const graceDeadline = Date.now() + INACTIVITY_GRACE_MS;
+
+      const overlay = document.createElement('div');
+      overlay.id = 'erpInactivityOverlay';
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.style.cssText = [
+        'position:fixed',
+        'inset:0',
+        'z-index:9999',
+        'background:rgba(11,18,32,0.72)',
+        'backdrop-filter:blur(4px)',
+        'display:flex',
+        'align-items:center',
+        'justify-content:center',
+        'padding:20px',
+      ].join(';');
+
+      overlay.innerHTML = `
+        <div style="width:100%;max-width:440px;background:var(--erp-surface,#ffffff);color:var(--erp-text,#0f172a);border:1px solid var(--erp-border,#e2e8f0);border-top:4px solid var(--erp-primary,#f97316);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,0.35);padding:24px;">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+            <span style="width:40px;height:40px;border-radius:10px;background:rgba(249,115,22,0.12);color:var(--erp-primary,#f97316);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">
+              ${ICONS.clock}
+            </span>
+            <div>
+              <h3 style="margin:0;font-size:17px;font-weight:800;color:var(--erp-heading,#0f172a);">Você ainda está aí?</h3>
+              <p style="margin:2px 0 0;font-size:12.5px;color:var(--erp-text-muted,#64748b);">Proteção automática de sessão Spark &amp; Smirk ERP</p>
+            </div>
+          </div>
+          <p style="font-size:13.5px;line-height:1.5;margin:0 0 14px;color:var(--erp-text-secondary,#334155);">
+            Não detetámos atividade nos últimos <strong>10 minutos</strong>. Por segurança, a sessão será encerrada e voltará ao ecrã de login em:
+          </p>
+          <div style="padding:14px;border-radius:8px;background:var(--erp-surface-alt,#f8fafc);border:1px solid var(--erp-border,#e2e8f0);text-align:center;margin-bottom:16px;">
+            <div id="erpIdleCountdownClock" style="font-size:28px;font-weight:900;letter-spacing:0.04em;color:var(--erp-danger,#dc2626);font-variant-numeric:tabular-nums;">02:00</div>
+            <div style="height:6px;border-radius:999px;background:var(--erp-border,#e2e8f0);margin-top:10px;overflow:hidden;">
+              <div id="erpIdleCountdownBar" style="height:100%;width:100%;background:var(--erp-danger,#dc2626);transition:width 0.45s linear;"></div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+            <button type="button" id="btnIdleLogoutNow" class="erp-btn erp-btn--outline">Sair agora</button>
+            <button type="button" id="btnIdleContinue" class="erp-btn erp-btn--primary">Sim, continuar sessão</button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(overlay);
+
+      const clockEl = overlay.querySelector('#erpIdleCountdownClock');
+      const barEl = overlay.querySelector('#erpIdleCountdownBar');
+
+      const tick = () => {
+        const remainingMs = Math.max(0, graceDeadline - Date.now());
+        const totalSecs = Math.ceil(remainingMs / 1000);
+        const mins = Math.floor(totalSecs / 60);
+        const secs = totalSecs % 60;
+        if (clockEl) {
+          clockEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        }
+        if (barEl) {
+          barEl.style.width = `${Math.max(0, Math.min(100, (remainingMs / INACTIVITY_GRACE_MS) * 100))}%`;
+        }
+        if (remainingMs <= 0) {
+          executeTimeoutLogout();
+        }
+      };
+
+      tick();
+      countdownInterval = window.setInterval(tick, 500);
+
+      overlay.querySelector('#btnIdleContinue')?.addEventListener('click', async () => {
+        removeOverlay();
+        resetTimer();
+        lastActivityHeartbeat = Date.now();
+        try {
+          await authenticatedApiFetch('/api/erp/session/heartbeat', {
+            method: 'POST',
+            body: { resumedAfterWarning: true },
+          });
+        } catch {
+          // Heartbeat best-effort
+        }
+        showToast('Sessão renovada com segurança.');
+      });
+
+      overlay.querySelector('#btnIdleLogoutNow')?.addEventListener('click', () => {
+        removeOverlay();
+        this._logout('logged_out');
+      });
+    };
+
+    const resetTimer = () => {
+      if (warningOpen) return;
+      const now = Date.now();
+      if (now - lastThrottleReset < 800) return;
+      lastThrottleReset = now;
+
+      if (warningTimer) {
+        window.clearTimeout(warningTimer);
+      }
+      warningTimer = window.setTimeout(showInactivityWarning, INACTIVITY_WARNING_MS);
+
+      if (now - lastActivityHeartbeat > 4 * 60 * 1000) {
+        lastActivityHeartbeat = now;
+        authenticatedApiFetch('/api/erp/session/heartbeat', { method: 'POST', body: {} }).catch(() => {});
+      }
+    };
+
+    ['mousedown', 'keydown', 'scroll', 'touchstart', 'pointermove'].forEach((evt) => {
       window.addEventListener(evt, resetTimer, { passive: true });
     });
+    lastThrottleReset = 0;
     resetTimer();
+  }
+
+  _evaluateCashLowAlert({ onBoot = false, onMutation = false, onNavigate = false, force = false } = {}) {
+    if (!this.currentProfile) return;
+    const canSeeCashAlert =
+      hasPermission(this.currentProfile, 'op_obras', 'pagamentos') ||
+      hasPermission(this.currentProfile, 'rh_recibos', 'emitir') ||
+      hasPermission(this.currentProfile, 'dashboard', 'valores');
+    if (!canSeeCashAlert) return;
+
+    const state = store.getState();
+    const cfg = state.cashAlertConfig || { enabled: true, minBalance: 5000, frequency: 'ao_entrar' };
+    if (!cfg.enabled) return;
+
+    const cashSummary = computeCompanyCashSummary(state);
+    const balance = cashSummary.currentBalance;
+    if (balance >= cfg.minBalance) {
+      try {
+        window.sessionStorage.removeItem(CASH_ALERT_SESSION_KEY);
+      } catch {
+        // Ignore storage
+      }
+      return;
+    }
+
+    const modalOverlay = document.getElementById('erpModalOverlay');
+    if (!force && modalOverlay?.classList.contains('is-open')) return;
+
+    const freq = cfg.frequency || 'ao_entrar';
+    const today = todayISO();
+
+    if (!force) {
+      if (freq === 'diario' && balance >= 0) {
+        try {
+          if (window.localStorage.getItem(CASH_ALERT_DAILY_KEY) === today) return;
+        } catch {
+          // Ignore storage
+        }
+      } else if (freq === 'ao_entrar') {
+        if (onNavigate) return;
+        try {
+          const prevWarned = window.sessionStorage.getItem(CASH_ALERT_SESSION_KEY);
+          if (prevWarned !== null && !onBoot) {
+            const prevBal = Number(prevWarned);
+            if (!onMutation || balance >= prevBal) return;
+          } else if (prevWarned !== null && onBoot) {
+            return;
+          }
+        } catch {
+          // Ignore storage
+        }
+      } else if (freq === 'sempre' && !onBoot && !onMutation && !onNavigate) {
+        return;
+      }
+    }
+
+    try {
+      window.sessionStorage.setItem(CASH_ALERT_SESSION_KEY, String(balance));
+      window.localStorage.setItem(CASH_ALERT_DAILY_KEY, today);
+    } catch {
+      // Ignore storage
+    }
+
+    const deficit = Math.max(0, Number((cfg.minBalance - balance).toFixed(2)));
+    const isNegative = balance < 0;
+
+    openModal({
+      title: isNegative ? 'Alerta Crítico: Caixa da Empresa Negativo' : 'Alerta de Caixa Baixo — Limite Atingido',
+      subtitle: 'Monitorização financeira automática · Configurado pelo Gestor na Base de Dados',
+      size: 'md',
+      bodyHtml: `
+        <div class="erp-smart-banner" style="border-left-color:var(--erp-danger);margin-bottom:14px;">
+          <span>
+            <strong>Atenção à Tesouraria:</strong> O Saldo Real do Caixa da Empresa encontra-se
+            <strong style="color:var(--erp-danger);">${escapeHtml(formatCurrency(deficit))} abaixo</strong> do limite mínimo de segurança configurado.
+          </span>
+        </div>
+
+        <div class="erp-summary-box">
+          <div>
+            <div class="erp-summary-item__label">Saldo Real do Caixa</div>
+            <div class="erp-summary-item__val erp-summary-item__val--danger">${escapeHtml(formatCurrency(balance))}</div>
+          </div>
+          <div>
+            <div class="erp-summary-item__label">Limite Mínimo Definido</div>
+            <div class="erp-summary-item__val">${escapeHtml(formatCurrency(cfg.minBalance))}</div>
+          </div>
+          <div>
+            <div class="erp-summary-item__label">Em Falta p/ Meta</div>
+            <div class="erp-summary-item__val" style="color:var(--erp-warning);">${escapeHtml(formatCurrency(deficit))}</div>
+          </div>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="erp-btn erp-btn--outline" id="btnCashAlertGoConfig">Configurar Limite</button>
+        <button type="button" class="erp-btn erp-btn--outline" id="btnCashAlertGoReports">Abrir Caixa &amp; Relatórios</button>
+        <button type="button" class="erp-btn erp-btn--primary" data-modal-close>Entendido</button>
+      `,
+      onMount: (modal) => {
+        modal.querySelector('#btnCashAlertGoConfig')?.addEventListener('click', () => {
+          closeModal();
+          this.activeRoute = 'conta-configuracoes';
+          this.render();
+        });
+        modal.querySelector('#btnCashAlertGoReports')?.addEventListener('click', () => {
+          closeModal();
+          if (this._canAccessRoute('relatorios-avancados')) {
+            this.activeRoute = 'relatorios-avancados';
+            this.render();
+          }
+        });
+      },
+    });
   }
 
   async _logout(reason = 'logged_out') {

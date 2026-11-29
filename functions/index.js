@@ -847,6 +847,7 @@ function redactSnapshotForProfile(rawSnapshot, profile) {
     snap.cashMovements = [];
     snap.cashOpeningBalance = 0;
     snap.cashOpeningNote = '';
+    snap.cashAlertConfig = { enabled: false, minBalance: 0, frequency: 'ao_entrar' };
   }
 
   return snap;
@@ -2621,6 +2622,70 @@ exports.api = onRequest(
 
           const candidates = canRhVer ? await loadCandidatesList(supabaseAdmin) : [];
 
+          let resolvedMedicalExams = Array.isArray(snapshot?.employeeMedicalExams)
+            ? snapshot.employeeMedicalExams
+            : [];
+          if (canRhVer && !Array.isArray(snapshot?.employeeMedicalExams)) {
+            try {
+              const { data: examRows } = await supabaseAdmin
+                .schema('rh')
+                .from('funcionarios_exames_medicos')
+                .select('id, codigo_exame, funcionario_id, tipo_exame, resultado, data_exame, data_validade, entidade_medica, medico_nome, restricoes, observacoes, nome_ficheiro, tipo_mime, tamanho_bytes, caminho_storage, criado_em')
+                .order('data_exame', { ascending: false });
+              if (Array.isArray(examRows) && examRows.length > 0) {
+                const { data: empLookup } = await supabaseAdmin
+                  .schema('rh')
+                  .from('funcionarios')
+                  .select('id, codigo_interno');
+                const empIdToCode = new Map((empLookup || []).map((e) => [e.id, e.codigo_interno || e.id]));
+                resolvedMedicalExams = examRows.map((ex) => ({
+                  id: ex.codigo_exame,
+                  dbId: ex.id,
+                  employeeId: empIdToCode.get(ex.funcionario_id) || ex.funcionario_id,
+                  examType: ex.tipo_exame || 'Periódico',
+                  result: ex.resultado || 'Apto',
+                  examDate: ex.data_exame ? String(ex.data_exame).slice(0, 10) : '',
+                  expiryDate: ex.data_validade ? String(ex.data_validade).slice(0, 10) : '',
+                  clinic: ex.entidade_medica || '',
+                  doctorName: ex.medico_nome || '',
+                  restrictions: ex.restricoes || '',
+                  notes: ex.observacoes || '',
+                  fileName: ex.nome_ficheiro || '',
+                  fileType: ex.tipo_mime || '',
+                  fileSize: Number(ex.tamanho_bytes) || 0,
+                  hasFile: Boolean(ex.caminho_storage),
+                  createdAt: ex.criado_em ? String(ex.criado_em).slice(0, 10) : '',
+                }));
+              }
+            } catch {
+              // Ignora fallback caso tabela ainda não tenha sido migrada
+            }
+          }
+
+          let resolvedCashAlertConfig =
+            snapshot?.cashAlertConfig && typeof snapshot.cashAlertConfig === 'object'
+              ? snapshot.cashAlertConfig
+              : { enabled: true, minBalance: 5000, frequency: 'ao_entrar' };
+          if (!snapshot?.cashAlertConfig && (canRecibosVer || canOpVer || canDashValores)) {
+            try {
+              const { data: cfgRow } = await supabaseAdmin
+                .schema('operacional')
+                .from('caixa_config')
+                .select('alerta_ativo, alerta_saldo_minimo, alerta_frequencia')
+                .eq('id', 'principal')
+                .maybeSingle();
+              if (cfgRow) {
+                resolvedCashAlertConfig = {
+                  enabled: cfgRow.alerta_ativo !== false,
+                  minBalance: Number(cfgRow.alerta_saldo_minimo ?? 5000) || 0,
+                  frequency: cfgRow.alerta_frequencia || 'ao_entrar',
+                };
+              }
+            } catch {
+              // Ignora fallback caso colunas ainda não tenham sido migradas
+            }
+          }
+
           const safePayload = redactSnapshotForProfile(
             {
               ...(snapshot || {
@@ -2628,6 +2693,7 @@ exports.api = onRequest(
                 attendance: {},
                 employeeAdvances: [],
                 employeeContracts: [],
+                employeeMedicalExams: [],
                 payslips: [],
                 attachedReceipts: [],
                 projects: [],
@@ -2639,6 +2705,8 @@ exports.api = onRequest(
                 cashOpeningBalance: 0,
                 cashOpeningNote: '',
               }),
+              employeeMedicalExams: resolvedMedicalExams,
+              cashAlertConfig: resolvedCashAlertConfig,
               projectInvoices: resolvedInvoices,
               candidates,
             },
@@ -2836,6 +2904,25 @@ exports.api = onRequest(
             res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para excluir funcionários.' });
             return;
           }
+          let medicalExamPaths = [];
+          try {
+            const { data: empRow } = await supabaseAdmin
+              .schema('rh')
+              .from('funcionarios')
+              .select('id')
+              .or(`codigo_interno.eq.${empCode},id.eq.${empCode}`)
+              .maybeSingle();
+            if (empRow?.id) {
+              const { data: exRows } = await supabaseAdmin
+                .schema('rh')
+                .from('funcionarios_exames_medicos')
+                .select('caminho_storage')
+                .eq('funcionario_id', empRow.id);
+              medicalExamPaths = (exRows || []).map((r) => r.caminho_storage).filter(Boolean);
+            }
+          } catch {
+            // Ignora caso tabela ainda não exista
+          }
           const { data: contractPaths, error } = await supabaseAdmin.rpc('spark_erp_delete_employee', { p_code: empCode });
           if (error) {
             res.status(400).json({
@@ -2846,6 +2933,9 @@ exports.api = onRequest(
           }
           if (Array.isArray(contractPaths) && contractPaths.length > 0) {
             await supabaseAdmin.storage.from('contratos-funcionarios').remove(contractPaths).catch(() => {});
+          }
+          if (medicalExamPaths.length > 0) {
+            await supabaseAdmin.storage.from('exames-medicos-funcionarios').remove(medicalExamPaths).catch(() => {});
           }
           await writeAuditLog(supabaseAdmin, {
             userId: ctx.authUser.id,
@@ -4388,6 +4478,331 @@ exports.api = onRequest(
             modulo: 'rh.candidaturas',
             acao: 'EXCLUIR_CANDIDATURA',
             entidadeId: candCode,
+          });
+          res.status(200).json({ ok: true });
+          return;
+        }
+
+        // ── ALERTA DE CAIXA BAIXO CONFIGURÁVEL (operacional.caixa_config) ──────
+        if (req.method === 'PUT' && requestPath === '/api/erp/cash-alert-config') {
+          const canCfgCash =
+            hasModuleAction(ctx.profile, 'op_obras', 'pagamentos') ||
+            hasModuleAction(ctx.profile, 'rh_recibos', 'emitir') ||
+            hasModuleAction(ctx.profile, 'dashboard', 'valores');
+          if (!canCfgCash) {
+            res.status(403).json({
+              error: 'FORBIDDEN',
+              message: 'Sem permissão para configurar alertas de tesouraria da empresa.',
+            });
+            return;
+          }
+          const body = req.body && typeof req.body === 'object' ? req.body : {};
+          const enabled = body.enabled !== false;
+          const minBalance = Math.max(0, Number(body.minBalance) || 0);
+          const frequency = ['ao_entrar', 'sempre', 'diario'].includes(body.frequency)
+            ? body.frequency
+            : 'ao_entrar';
+
+          let savedConfig = null;
+          let saveError = null;
+
+          const { data: rpcData, error: rpcErr } = await supabaseAdmin.rpc('spark_erp_set_cash_alert_config', {
+            p_ativo: enabled,
+            p_minimo: minBalance,
+            p_frequencia: frequency,
+            p_actor: ctx.authUser.id,
+          });
+
+          if (!rpcErr && rpcData) {
+            savedConfig = rpcData;
+          } else {
+            saveError = rpcErr;
+            try {
+              const { data: tblRow, error: tblErr } = await supabaseAdmin
+                .schema('operacional')
+                .from('caixa_config')
+                .upsert(
+                  {
+                    id: 'principal',
+                    alerta_ativo: enabled,
+                    alerta_saldo_minimo: minBalance,
+                    alerta_frequencia: frequency,
+                    atualizado_por: ctx.authUser.id,
+                    atualizado_em: new Date().toISOString(),
+                  },
+                  { onConflict: 'id' }
+                )
+                .select('alerta_ativo, alerta_saldo_minimo, alerta_frequencia')
+                .single();
+              if (!tblErr && tblRow) {
+                savedConfig = {
+                  enabled: tblRow.alerta_ativo !== false,
+                  minBalance: Number(tblRow.alerta_saldo_minimo ?? minBalance) || 0,
+                  frequency: tblRow.alerta_frequencia || frequency,
+                };
+                saveError = null;
+              } else if (tblErr) {
+                saveError = tblErr;
+              }
+            } catch (fallbackErr) {
+              saveError = fallbackErr;
+            }
+          }
+
+          if (saveError || !savedConfig) {
+            res.status(400).json({
+              error: 'CASH_ALERT_CONFIG_ERROR',
+              message: formatUserSafeError(
+                saveError,
+                'Execute a migração 12-fat-timeout-alerta-caixa.sql no Supabase para guardar a configuração do alerta de caixa.',
+                'CASH_ALERT_CONFIG_ERROR'
+              ),
+            });
+            return;
+          }
+
+          await writeAuditLog(supabaseAdmin, {
+            userId: ctx.authUser.id,
+            userEmail: ctx.authUser.email,
+            modulo: 'tesouraria.caixa',
+            acao: 'CONFIGURAR_ALERTA_CAIXA_BAIXO',
+            entidadeId: 'principal',
+            detalhes: savedConfig,
+          });
+
+          res.status(200).json(savedConfig);
+          return;
+        }
+
+        // ── EXAMES MÉDICOS / FAT (rh.funcionarios_exames_medicos) ───────────
+        if (req.method === 'POST' && requestPath === '/api/erp/employee-medical-exams') {
+          const canManageFat =
+            hasModuleAction(ctx.profile, 'rh_funcionarios', 'criar') ||
+            hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar');
+          if (!canManageFat) {
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para registar exames médicos FAT.' });
+            return;
+          }
+
+          const body = req.body && typeof req.body === 'object' ? req.body : {};
+          const employeeId = String(body.employeeId || '').trim();
+          if (!employeeId) {
+            res.status(400).json({ error: 'MISSING_EMPLOYEE', message: 'Indique o colaborador associado à FAT.' });
+            return;
+          }
+
+          const examCode = String(body.id || `FAT-${Date.now()}`);
+          let storagePath = null;
+          let uploadedBucketPath = null;
+          let fileName = null;
+          let mime = null;
+          let fileSize = 0;
+
+          const rawB64 = String(body.fileBase64 || '');
+          if (rawB64) {
+            const fileBuffer = Buffer.from(rawB64, 'base64');
+            if (fileBuffer.length > 10 * 1024 * 1024) {
+              res.status(400).json({ error: 'FILE_TOO_LARGE', message: 'O ficheiro PDF/imagem da FAT excede o limite de 10 MB.' });
+              return;
+            }
+            mime = String(body.fileType || 'application/pdf');
+            const allowedMime = mime === 'application/pdf' || mime.startsWith('image/');
+            if (!allowedMime) {
+              res.status(400).json({ error: 'INVALID_MIME', message: 'Apenas ficheiros PDF ou imagem são permitidos.' });
+              return;
+            }
+
+            const safeEmp = employeeId.replace(/[^a-zA-Z0-9._-]/g, '_');
+            const safeName = String(body.fileName || `${examCode}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '_');
+            storagePath = `${safeEmp}/${examCode}_${safeName}`;
+            fileName = String(body.fileName || safeName);
+            fileSize = fileBuffer.length;
+
+            let { error: uploadErr } = await supabaseAdmin.storage
+              .from('exames-medicos-funcionarios')
+              .upload(storagePath, fileBuffer, { contentType: mime, upsert: true });
+
+            if (uploadErr && String(uploadErr.message || '').toLowerCase().includes('bucket')) {
+              await supabaseAdmin.storage
+                .createBucket('exames-medicos-funcionarios', {
+                  public: false,
+                  fileSizeLimit: 10485760,
+                  allowedMimeTypes: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'],
+                })
+                .catch(() => {});
+              const retryUpload = await supabaseAdmin.storage
+                .from('exames-medicos-funcionarios')
+                .upload(storagePath, fileBuffer, { contentType: mime, upsert: true });
+              uploadErr = retryUpload.error;
+            }
+
+            if (uploadErr) {
+              res.status(400).json({
+                error: 'STORAGE_UPLOAD_ERROR',
+                message: formatUserSafeError(uploadErr, 'Não foi possível guardar o ficheiro da FAT no Storage.', 'STORAGE_UPLOAD_ERROR'),
+              });
+              return;
+            }
+            uploadedBucketPath = storagePath;
+          }
+
+          const { data: metaRow, error: dbErr } = await supabaseAdmin.rpc('spark_erp_upsert_employee_medical_exam', {
+            p_payload: {
+              id: examCode,
+              employeeId,
+              examType: body.examType || 'Periódico',
+              result: body.result || 'Apto',
+              examDate: body.examDate || null,
+              expiryDate: body.expiryDate || null,
+              clinic: body.clinic || '',
+              doctorName: body.doctorName || '',
+              restrictions: body.restrictions || '',
+              notes: body.notes || '',
+              fileName,
+              fileType: mime,
+              fileSize,
+              storagePath,
+            },
+            p_actor: ctx.authUser.id,
+          });
+
+          if (dbErr) {
+            if (uploadedBucketPath) {
+              await supabaseAdmin.storage.from('exames-medicos-funcionarios').remove([uploadedBucketPath]).catch(() => {});
+            }
+            res.status(400).json({
+              error: 'FAT_SAVE_ERROR',
+              message: formatUserSafeError(
+                dbErr,
+                'Não foi possível guardar o exame médico FAT. Verifique se a migração 12-fat-timeout-alerta-caixa.sql foi executada no Supabase.',
+                'FAT_SAVE_ERROR'
+              ),
+            });
+            return;
+          }
+
+          await writeAuditLog(supabaseAdmin, {
+            userId: ctx.authUser.id,
+            userEmail: ctx.authUser.email,
+            modulo: 'rh.exames_medicos',
+            acao: 'REGISTAR_EXAME_FAT',
+            entidadeId: metaRow?.id || examCode,
+            detalhes: {
+              employeeId,
+              examType: body.examType || 'Periódico',
+              result: body.result || 'Apto',
+              expiryDate: body.expiryDate || '',
+              hasFile: Boolean(storagePath),
+            },
+          });
+
+          res.status(201).json(metaRow);
+          return;
+        }
+
+        const empFatFileMatch = requestPath.match(/^\/api\/erp\/employee-medical-exams\/([^/]+)\/file$/);
+        if (empFatFileMatch && req.method === 'GET') {
+          if (!canRhVer) {
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para visualizar exames médicos FAT.' });
+            return;
+          }
+          const examCode = decodeURIComponent(empFatFileMatch[1]);
+          const { data: meta, error: metaErr } = await supabaseAdmin.rpc('spark_erp_get_employee_medical_exam_file', {
+            p_code: examCode,
+          });
+          if (metaErr || !meta?.storagePath) {
+            res.status(404).json({ error: 'FAT_FILE_NOT_FOUND', message: 'PDF da Ficha de Aptidão (FAT) não encontrado.' });
+            return;
+          }
+          const { data: fileBlob, error: dlErr } = await supabaseAdmin.storage
+            .from('exames-medicos-funcionarios')
+            .download(meta.storagePath);
+          if (dlErr || !fileBlob) {
+            res.status(404).json({ error: 'STORAGE_READ_ERROR', message: 'Não foi possível transferir a Ficha de Aptidão (FAT).' });
+            return;
+          }
+          const arrayBuf = await fileBlob.arrayBuffer();
+          res.status(200).json({
+            id: meta.id,
+            name: meta.fileName,
+            type: meta.fileType,
+            size: meta.fileSize || arrayBuf.byteLength,
+            base64: Buffer.from(arrayBuf).toString('base64'),
+          });
+          return;
+        }
+
+        const empFatMatch = requestPath.match(/^\/api\/erp\/employee-medical-exams\/([^/]+)$/);
+        if (empFatMatch && req.method === 'DELETE') {
+          const canDeleteFat =
+            hasModuleAction(ctx.profile, 'rh_funcionarios', 'excluir') ||
+            hasModuleAction(ctx.profile, 'rh_funcionarios', 'editar');
+          if (!canDeleteFat) {
+            res.status(403).json({ error: 'FORBIDDEN', message: 'Sem permissão para remover exames médicos FAT.' });
+            return;
+          }
+          const examCode = decodeURIComponent(empFatMatch[1]);
+          const { data: removedPath, error: delErr } = await supabaseAdmin.rpc('spark_erp_delete_employee_medical_exam', {
+            p_code: examCode,
+          });
+          if (delErr) {
+            res.status(400).json({
+              error: 'FAT_DELETE_ERROR',
+              message: formatUserSafeError(delErr, 'Não foi possível remover o registo do exame médico FAT.', 'FAT_DELETE_ERROR'),
+            });
+            return;
+          }
+          if (removedPath) {
+            await supabaseAdmin.storage.from('exames-medicos-funcionarios').remove([removedPath]).catch(() => {});
+          }
+          await writeAuditLog(supabaseAdmin, {
+            userId: ctx.authUser.id,
+            userEmail: ctx.authUser.email,
+            modulo: 'rh.exames_medicos',
+            acao: 'EXCLUIR_EXAME_FAT',
+            entidadeId: examCode,
+          });
+          res.status(200).json({ ok: true });
+          return;
+        }
+
+        // ── AUDITORIA & CONTROLO DE SESSÃO (HEARTBEAT & TIMEOUT INATIVIDADE) ─
+        if (req.method === 'POST' && requestPath === '/api/erp/session/heartbeat') {
+          const body = req.body && typeof req.body === 'object' ? req.body : {};
+          const nowIso = new Date().toISOString();
+          await supabaseAdmin
+            .schema('seguranca')
+            .from('perfis_utilizadores')
+            .update({ ultimo_login_em: nowIso })
+            .eq('id', ctx.authUser.id)
+            .catch(() => {});
+          if (body.resumedAfterWarning) {
+            await writeAuditLog(supabaseAdmin, {
+              userId: ctx.authUser.id,
+              userEmail: ctx.authUser.email,
+              modulo: 'seguranca.sessao',
+              acao: 'SESSAO_CONTINUADA_APOS_AVISO',
+              entidadeId: ctx.authUser.id,
+              detalhes: { confirmedAt: nowIso },
+            });
+          }
+          res.status(200).json({ ok: true, serverTime: nowIso });
+          return;
+        }
+
+        if (req.method === 'POST' && requestPath === '/api/erp/session/timeout') {
+          const body = req.body && typeof req.body === 'object' ? req.body : {};
+          await writeAuditLog(supabaseAdmin, {
+            userId: ctx.authUser.id,
+            userEmail: ctx.authUser.email,
+            modulo: 'seguranca.sessao',
+            acao: 'ENCERRAMENTO_INATIVIDADE',
+            entidadeId: ctx.authUser.id,
+            detalhes: {
+              idleMinutes: Number(body.idleMinutes) || 10,
+              graceMinutes: Number(body.graceMinutes) || 2,
+              closedAt: new Date().toISOString(),
+            },
           });
           res.status(200).json({ ok: true });
           return;
