@@ -309,7 +309,12 @@ a.footer__contact-item:hover .footer__contact-icon {
   border: 0;
   padding: 0;
   font: inherit;
+  color: rgba(249, 250, 251, 0.72);
   cursor: pointer;
+}
+
+.footer__link--btn:hover {
+  color: var(--color-text-light);
 }
 
 .footer__legal-links {
@@ -319,12 +324,12 @@ a.footer__contact-item:hover .footer__contact-icon {
   gap: 0.45rem 0.65rem;
   margin-top: 0.35rem;
   font-size: var(--fs-xs);
-  color: rgba(255, 255, 255, 0.52);
+  color: rgba(249, 250, 251, 0.58);
 }
 
 .footer__legal-links a,
 .footer__legal-btn {
-  color: rgba(255, 255, 255, 0.66);
+  color: rgba(249, 250, 251, 0.78);
   background: transparent;
   border: 0;
   padding: 0;

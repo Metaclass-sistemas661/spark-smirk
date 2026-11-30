@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   SPARK & SMIRK — Gestão de Consentimento de Cookies (RGPD)
+   SPARK & SMIRK — Banner de Consentimento de Cookies (RGPD)
    ═══════════════════════════════════════════════════════════ */
 
 const DEFAULT_STORAGE_KEY = 'spark_smirk_cookie_consent_v1';
@@ -12,6 +12,8 @@ export class CookieConsent {
     this.banner = null;
     this.settingsPanel = null;
     this.toggleBtn = null;
+    this.acceptBtn = null;
+    this.saveBtn = null;
     this.closeBtn = null;
     this.prefCheckbox = null;
     this.analyticsCheckbox = null;
@@ -63,7 +65,7 @@ export class CookieConsent {
     try {
       window.localStorage.setItem(this.storageKey, JSON.stringify(payload));
     } catch {
-      // Ignora erro caso o navegador bloqueie o armazenamento local
+      // Ignora erro caso o navegador bloqueie armazenamento local
     }
 
     this.state = payload;
@@ -108,7 +110,7 @@ export class CookieConsent {
     const statusNodes = document.querySelectorAll('[data-cookie-status]');
     if (!statusNodes.length) return;
 
-    let label = 'A aguardar decisão (apenas cookies estritamente necessários ativos).';
+    let label = 'A aguardar definição (apenas cookies estritamente necessários ativos).';
     if (this.state) {
       if (this.state.preferences && this.state.analytics) {
         label = 'Todos os cookies ativos (Essenciais, Preferências e Análise).';
@@ -138,82 +140,76 @@ export class CookieConsent {
     wrapper.hidden = true;
 
     wrapper.innerHTML = `
-      <div class="cookie-banner__header">
-        <div class="cookie-banner__badge">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/>
-            <path d="M8.5 8.5v.01"/>
-            <path d="M16 15.5v.01"/>
-            <path d="M12 12v.01"/>
-            <path d="M11 17v.01"/>
-            <path d="M7 14v.01"/>
-          </svg>
-          <span>RGPD · Cookies &amp; Privacidade</span>
-        </div>
-        <button type="button" class="cookie-banner__close" data-cookie-action="close" aria-label="Fechar painel de cookies">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
-          </svg>
-        </button>
-      </div>
-
-      <h3 class="cookie-banner__title" id="cookie-banner-title">Gerimos a sua privacidade com transparência</h3>
-      <p class="cookie-banner__text">
-        Este website utiliza cookies estritamente necessários para garantir a segurança e navegação técnica. Pode aceitar cookies adicionais de preferências e análise ou personalizar a sua escolha a qualquer momento.
-        <a class="cookie-banner__policy-link" data-cookie-policy-link>Ler Política de Cookies e Termos de Uso</a>.
-      </p>
-
-      <div class="cookie-banner__settings" id="cookie-banner-settings" hidden>
-        <div class="cookie-banner__option">
-          <div class="cookie-banner__option-info">
-            <div class="cookie-banner__option-head">
-              <span class="cookie-banner__option-title">Estritamente Necessários</span>
-              <span class="cookie-banner__pill">Sempre ativo</span>
+      <div class="cookie-banner__inner">
+        <div class="cookie-banner__row">
+          <div class="cookie-banner__copy">
+            <div class="cookie-banner__top">
+              <h3 class="cookie-banner__title" id="cookie-banner-title">Cookies e Privacidade</h3>
+              <button type="button" class="cookie-banner__close" data-cookie-action="close" aria-label="Fechar painel de cookies">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+                </svg>
+              </button>
             </div>
-            <p class="cookie-banner__option-desc">Essenciais para segurança, navegação estável e registo da sua escolha de consentimento.</p>
+            <p class="cookie-banner__text">
+              Utilizamos cookies estritamente necessários para o funcionamento seguro deste website e, caso autorize, cookies opcionais de preferências e análise.
+              <a class="cookie-banner__policy-link" data-cookie-policy-link>Ler Política de Cookies</a>.
+            </p>
           </div>
-          <label class="cookie-switch cookie-switch--locked" aria-label="Cookies estritamente necessários sempre ativos">
-            <input type="checkbox" checked disabled>
-            <span class="cookie-switch__slider"></span>
-          </label>
+
+          <div class="cookie-banner__actions">
+            <button type="button" class="cookie-banner__btn cookie-banner__btn--outline" data-cookie-action="toggle-settings" aria-expanded="false" aria-controls="cookie-banner-settings">
+              Personalizar
+            </button>
+            <button type="button" class="cookie-banner__btn cookie-banner__btn--neutral" data-cookie-action="essential-only">
+              Apenas Essenciais
+            </button>
+            <button type="button" class="cookie-banner__btn cookie-banner__btn--primary" data-cookie-action="accept-all">
+              Aceitar Todos
+            </button>
+            <button type="button" class="cookie-banner__btn cookie-banner__btn--primary" data-cookie-action="save-custom" hidden>
+              Guardar Preferências
+            </button>
+          </div>
         </div>
 
-        <div class="cookie-banner__option">
-          <div class="cookie-banner__option-info">
-            <label for="cookie-opt-preferences" class="cookie-banner__option-title">Preferências &amp; Funcionalidade</label>
-            <p class="cookie-banner__option-desc">Permite memorizar preferências de navegação e interface entre visitas.</p>
+        <div class="cookie-banner__settings" id="cookie-banner-settings" hidden>
+          <div class="cookie-banner__option">
+            <div class="cookie-banner__option-info">
+              <div class="cookie-banner__option-head">
+                <span class="cookie-banner__option-title">Estritamente Necessários</span>
+                <span class="cookie-banner__pill">Sempre ativo</span>
+              </div>
+              <p class="cookie-banner__option-desc">Essenciais para segurança, navegação estável e registo do consentimento.</p>
+            </div>
+            <label class="cookie-switch cookie-switch--locked" aria-label="Cookies estritamente necessários sempre ativos">
+              <input type="checkbox" checked disabled>
+              <span class="cookie-switch__slider"></span>
+            </label>
           </div>
-          <label class="cookie-switch" for="cookie-opt-preferences">
-            <input type="checkbox" id="cookie-opt-preferences">
-            <span class="cookie-switch__slider"></span>
-          </label>
-        </div>
 
-        <div class="cookie-banner__option">
-          <div class="cookie-banner__option-info">
-            <label for="cookie-opt-analytics" class="cookie-banner__option-title">Análise &amp; Desempenho</label>
-            <p class="cookie-banner__option-desc">Ajuda-nos a compreender de forma agregada e anónima como o website é utilizado para melhorar a experiência.</p>
+          <div class="cookie-banner__option">
+            <div class="cookie-banner__option-info">
+              <label for="cookie-opt-preferences" class="cookie-banner__option-title">Preferências</label>
+              <p class="cookie-banner__option-desc">Memorização de escolhas de interface e navegação entre páginas.</p>
+            </div>
+            <label class="cookie-switch" for="cookie-opt-preferences">
+              <input type="checkbox" id="cookie-opt-preferences">
+              <span class="cookie-switch__slider"></span>
+            </label>
           </div>
-          <label class="cookie-switch" for="cookie-opt-analytics">
-            <input type="checkbox" id="cookie-opt-analytics">
-            <span class="cookie-switch__slider"></span>
-          </label>
-        </div>
-      </div>
 
-      <div class="cookie-banner__actions">
-        <button type="button" class="cookie-banner__btn cookie-banner__btn--primary" data-cookie-action="accept-all">
-          Aceitar Todos
-        </button>
-        <button type="button" class="cookie-banner__btn cookie-banner__btn--secondary" data-cookie-action="essential-only">
-          Apenas Essenciais
-        </button>
-        <button type="button" class="cookie-banner__btn cookie-banner__btn--ghost" data-cookie-action="toggle-settings" aria-expanded="false" aria-controls="cookie-banner-settings">
-          Personalizar
-        </button>
-        <button type="button" class="cookie-banner__btn cookie-banner__btn--save" data-cookie-action="save-custom" hidden>
-          Guardar Preferências
-        </button>
+          <div class="cookie-banner__option">
+            <div class="cookie-banner__option-info">
+              <label for="cookie-opt-analytics" class="cookie-banner__option-title">Análise &amp; Desempenho</label>
+              <p class="cookie-banner__option-desc">Métricas agregadas e anónimas para melhoria contínua do website.</p>
+            </div>
+            <label class="cookie-switch" for="cookie-opt-analytics">
+              <input type="checkbox" id="cookie-opt-analytics">
+              <span class="cookie-switch__slider"></span>
+            </label>
+          </div>
+        </div>
       </div>
     `;
 
@@ -225,6 +221,7 @@ export class CookieConsent {
     this.banner = wrapper;
     this.settingsPanel = wrapper.querySelector('#cookie-banner-settings');
     this.toggleBtn = wrapper.querySelector('[data-cookie-action="toggle-settings"]');
+    this.acceptBtn = wrapper.querySelector('[data-cookie-action="accept-all"]');
     this.saveBtn = wrapper.querySelector('[data-cookie-action="save-custom"]');
     this.closeBtn = wrapper.querySelector('[data-cookie-action="close"]');
     this.prefCheckbox = wrapper.querySelector('#cookie-opt-preferences');
@@ -255,7 +252,7 @@ export class CookieConsent {
       if (event.key === 'Escape' && this.banner && !this.banner.hidden) {
         if (this.isSettingsOpen) {
           this._setSettingsExpanded(false);
-        } else {
+        } else if (this.state) {
           this.hide();
         }
       }
@@ -280,7 +277,10 @@ export class CookieConsent {
     }
     if (this.toggleBtn) {
       this.toggleBtn.setAttribute('aria-expanded', String(this.isSettingsOpen));
-      this.toggleBtn.hidden = this.isSettingsOpen;
+      this.toggleBtn.textContent = this.isSettingsOpen ? 'Ocultar Opções' : 'Personalizar';
+    }
+    if (this.acceptBtn) {
+      this.acceptBtn.hidden = this.isSettingsOpen;
     }
     if (this.saveBtn) {
       this.saveBtn.hidden = !this.isSettingsOpen;

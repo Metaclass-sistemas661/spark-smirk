@@ -1,63 +1,73 @@
 /* ═══════════════════════════════════════════════════════════
-   SPARK & SMIRK — Banner de Consentimento de Cookies
+   SPARK & SMIRK — Banner de Consentimento de Cookies (RGPD)
    ═══════════════════════════════════════════════════════════ */
 
 .cookie-banner {
   position: fixed;
-  left: 1.75rem;
-  bottom: 1.75rem;
+  left: 50%;
+  bottom: 1.5rem;
   z-index: calc(var(--z-whatsapp) + 50);
-  width: min(520px, calc(100vw - 8.5rem));
-  padding: 1.4rem 1.5rem;
-  background: rgba(12, 24, 41, 0.96);
-  backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: var(--radius-xl);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
-  color: var(--color-text-inverse);
+  width: min(1160px, calc(100vw - 3rem));
+  padding: 1.2rem 1.5rem;
+  background: #fff;
+  border: 1px solid #d5d8de;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 18px 50px rgba(12, 24, 41, 0.18);
+  color: var(--color-text);
   opacity: 0;
-  transform: translateY(18px);
+  transform: translate(-50%, 16px);
   transition: opacity var(--transition-base), transform var(--transition-base);
 }
 
 .cookie-banner.is-visible {
   opacity: 1;
-  transform: translateY(0);
+  transform: translate(-50%, 0);
 }
 
-.cookie-banner__header {
+.cookie-banner__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.cookie-banner__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem 2rem;
+}
+
+.cookie-banner__copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.cookie-banner__top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin-bottom: 0.7rem;
+  margin-bottom: 0.3rem;
 }
 
-.cookie-banner__badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 0.72rem;
+.cookie-banner__title {
+  font-family: var(--font-heading);
+  font-size: 1rem;
   font-weight: var(--fw-bold);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--color-primary-light);
-}
-
-.cookie-banner__badge svg {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
+  color: var(--color-secondary);
+  line-height: 1.3;
 }
 
 .cookie-banner__close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-md);
-  color: rgba(255, 255, 255, 0.6);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: #f1f5f9;
+  color: #334155;
+  flex-shrink: 0;
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 
@@ -66,52 +76,100 @@
 }
 
 .cookie-banner__close svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .cookie-banner__close:hover {
-  background: rgba(255, 255, 255, 0.09);
-  color: var(--color-white);
-}
-
-.cookie-banner__title {
-  font-family: var(--font-display);
-  font-size: 1.05rem;
-  font-weight: var(--fw-bold);
-  color: var(--color-white);
-  margin-bottom: 0.45rem;
-  line-height: 1.3;
+  background: #e2e8f0;
+  color: var(--color-secondary);
 }
 
 .cookie-banner__text {
-  font-size: 0.84rem;
-  line-height: 1.62;
-  color: rgba(255, 255, 255, 0.78);
-  margin-bottom: 1.05rem;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: #334155;
 }
 
 .cookie-banner__policy-link {
-  color: var(--color-primary-light);
+  color: var(--color-primary-dark);
   font-weight: var(--fw-semibold);
   text-decoration: underline;
   text-underline-offset: 3px;
+  margin-left: 0.2rem;
   transition: color var(--transition-fast);
 }
 
 .cookie-banner__policy-link:hover {
-  color: var(--color-white);
+  color: var(--color-secondary);
+}
+
+.cookie-banner__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 0.6rem;
+}
+
+.cookie-banner__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.68rem 1.15rem;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-heading);
+  font-size: 0.82rem;
+  font-weight: var(--fw-bold);
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.cookie-banner__btn[hidden] {
+  display: none;
+}
+
+.cookie-banner__btn--primary {
+  background: var(--color-primary);
+  color: #fff;
+  border: 1px solid var(--color-primary);
+}
+
+.cookie-banner__btn--primary:hover {
+  background: var(--color-primary-dark);
+  border-color: var(--color-primary-dark);
+}
+
+.cookie-banner__btn--neutral {
+  background: #f1f5f9;
+  color: var(--color-secondary);
+  border: 1px solid #cbd5e1;
+}
+
+.cookie-banner__btn--neutral:hover {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+.cookie-banner__btn--outline {
+  background: #fff;
+  color: var(--color-secondary);
+  border: 1px solid #94a3b8;
+}
+
+.cookie-banner__btn--outline:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary-dark);
 }
 
 .cookie-banner__settings {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  margin-bottom: 1.05rem;
-  padding: 0.9rem;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius-lg);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e2e8f0;
 }
 
 .cookie-banner__settings[hidden] {
@@ -122,14 +180,11 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 0.85rem;
-  padding-bottom: 0.65rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-}
-
-.cookie-banner__option:last-child {
-  padding-bottom: 0;
-  border-bottom: none;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: var(--radius-md);
 }
 
 .cookie-banner__option-info {
@@ -146,28 +201,29 @@
 
 .cookie-banner__option-title {
   display: inline-block;
+  font-family: var(--font-heading);
   font-size: 0.82rem;
   font-weight: var(--fw-bold);
-  color: var(--color-white);
+  color: var(--color-secondary);
   cursor: pointer;
 }
 
 .cookie-banner__pill {
-  font-size: 0.66rem;
+  font-size: 0.68rem;
   font-weight: var(--fw-bold);
-  letter-spacing: 0.05em;
   text-transform: uppercase;
+  letter-spacing: 0.04em;
   padding: 0.14rem 0.45rem;
   border-radius: var(--radius-full);
-  background: rgba(16, 185, 129, 0.16);
-  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
 }
 
 .cookie-banner__option-desc {
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   line-height: 1.48;
-  color: rgba(255, 255, 255, 0.66);
-  margin-top: 0.2rem;
+  color: #475569;
+  margin-top: 0.25rem;
 }
 
 .cookie-switch {
@@ -197,7 +253,7 @@
   position: relative;
   width: 100%;
   height: 100%;
-  background: rgba(255, 255, 255, 0.22);
+  background: #cbd5e1;
   border-radius: var(--radius-full);
   transition: background var(--transition-fast);
 }
@@ -209,8 +265,9 @@
   top: 3px;
   width: 16px;
   height: 16px;
-  background: var(--color-white);
+  background: #fff;
   border-radius: var(--radius-full);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
   transition: transform var(--transition-fast);
 }
 
@@ -223,87 +280,43 @@
 }
 
 .cookie-switch input:focus-visible + .cookie-switch__slider {
-  outline: 2px solid var(--color-primary-light);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
-.cookie-banner__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
+body.has-cookie-banner .whatsapp {
+  opacity: 0;
+  pointer-events: none;
 }
 
-.cookie-banner__btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.65rem 1.05rem;
-  border-radius: var(--radius-md);
-  font-size: 0.8rem;
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.01em;
-  transition: all var(--transition-fast);
-  white-space: nowrap;
-}
+@media (width <= 960px) {
+  .cookie-banner__row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1rem;
+  }
 
-.cookie-banner__btn[hidden] {
-  display: none;
-}
-
-.cookie-banner__btn--primary,
-.cookie-banner__btn--save {
-  background: var(--color-primary);
-  color: var(--color-white);
-}
-
-.cookie-banner__btn--primary:hover,
-.cookie-banner__btn--save:hover {
-  background: var(--color-primary-hover);
-  transform: translateY(-1px);
-}
-
-.cookie-banner__btn--secondary {
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--color-white);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-}
-
-.cookie-banner__btn--secondary:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.cookie-banner__btn--ghost {
-  background: transparent;
-  color: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-}
-
-.cookie-banner__btn--ghost:hover {
-  color: var(--color-white);
-  border-color: rgba(255, 255, 255, 0.36);
+  .cookie-banner__settings {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (width <= 640px) {
   .cookie-banner {
-    left: 0.75rem;
-    right: 0.75rem;
+    width: calc(100vw - 1.5rem);
     bottom: 0.75rem;
-    width: auto;
-    padding: 1.15rem 1.1rem;
-    max-height: calc(100dvh - 5.5rem);
+    padding: 1.05rem 1.1rem;
+    max-height: calc(100dvh - 4rem);
     overflow-y: auto;
   }
 
   .cookie-banner__actions {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: 1fr;
+    width: 100%;
   }
 
   .cookie-banner__btn {
     width: 100%;
-  }
-
-  body.has-cookie-banner .whatsapp {
-    opacity: 0;
-    pointer-events: none;
   }
 }
