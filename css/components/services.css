@@ -75,9 +75,10 @@
 
 /* Title */
 .service-card__title {
-  font-family: var(--font-heading);
+  font-family: var(--font-body);
   font-size: var(--fs-base);
-  font-weight: var(--fw-bold);
+  font-weight: var(--fw-medium);
+  letter-spacing: -0.02em;
   color: var(--color-secondary);
   margin-bottom: var(--space-sm);
   line-height: var(--lh-snug);
@@ -124,11 +125,12 @@
 }
 
 .about__title {
-  font-family: var(--font-heading);
-  font-size: var(--fs-4xl);
-  font-weight: var(--fw-bold);
+  font-family: var(--font-body);
+  font-size: clamp(2rem, 1.35rem + 2.5vw, 3.1rem);
+  font-weight: var(--fw-regular);
+  letter-spacing: -0.035em;
   color: var(--color-secondary);
-  line-height: var(--lh-snug);
+  line-height: 1.08;
   margin-bottom: var(--space-xl);
 }
 

@@ -167,9 +167,10 @@
 }
 
 .portfolio__info h3 {
-  font-family: var(--font-heading);
+  font-family: var(--font-body);
   font-size: var(--fs-2xl);
-  font-weight: var(--fw-bold);
+  font-weight: var(--fw-regular);
+  letter-spacing: -0.03em;
   color: var(--color-secondary);
   margin-bottom: 0.5rem;
 }

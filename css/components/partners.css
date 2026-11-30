@@ -86,9 +86,10 @@
 /* Partner Name */
 .partners__name {
   display: block;
-  font-family: var(--font-heading);
+  font-family: var(--font-body);
   font-size: var(--fs-xl);
-  font-weight: var(--fw-bold);
+  font-weight: var(--fw-medium);
+  letter-spacing: -0.02em;
   color: white;
   margin-bottom: var(--space-xs);
   position: relative;

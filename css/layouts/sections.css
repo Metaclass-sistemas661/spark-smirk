@@ -82,9 +82,11 @@
 }
 
 .section-title {
-  font-size: var(--fs-5xl);
-  font-weight: var(--fw-extrabold);
-  letter-spacing: var(--ls-tight);
+  font-family: var(--font-body);
+  font-size: clamp(2.1rem, 1.35rem + 2.8vw, 3.4rem);
+  font-weight: var(--fw-regular);
+  letter-spacing: -0.035em;
+  line-height: 1.08;
   margin-bottom: var(--space-lg);
 }
 

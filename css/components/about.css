@@ -38,8 +38,11 @@
 }
 
 .about__title {
-  font-size: var(--fs-4xl);
-  font-weight: var(--fw-extrabold);
+  font-family: var(--font-body);
+  font-size: clamp(2rem, 1.35rem + 2.5vw, 3.1rem);
+  font-weight: var(--fw-regular);
+  letter-spacing: -0.035em;
+  line-height: 1.08;
   color: var(--color-secondary);
   margin-bottom: var(--space-lg);
 }
