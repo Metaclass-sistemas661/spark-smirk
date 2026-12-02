@@ -210,7 +210,18 @@ function validateBase64Upload({ rawBase64, fileName, maxBytes = 10 * 1024 * 1024
 
 async function processAndUploadStorageFile(
   supabaseAdmin,
-  { bucket, folderParts = [], recordCode, rawBase64, fileName, maxBytes = 10 * 1024 * 1024, allowWordDocs = false, createBucketIfMissing = false, formatUserSafeError }
+  {
+    bucket,
+    folderParts = [],
+    recordCode,
+    rawBase64,
+    fileName,
+    maxBytes = 10 * 1024 * 1024,
+    allowWordDocs = false,
+    createBucketIfMissing = false,
+    includeBuffer = false,
+    formatUserSafeError,
+  }
 ) {
   const checked = validateBase64Upload({ rawBase64, fileName, maxBytes, allowWordDocs });
   if (checked.errorCode) {
@@ -252,12 +263,16 @@ async function processAndUploadStorageFile(
     };
   }
 
-  return {
+  const result = {
     storagePath,
     fileName: checked.originalName,
     mime: checked.mime,
     fileSize: checked.fileSize,
   };
+  if (includeBuffer) {
+    result.buffer = checked.buffer;
+  }
+  return result;
 }
 
 async function sendStorageFileDownload(

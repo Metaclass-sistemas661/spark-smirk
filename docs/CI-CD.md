@@ -48,7 +48,14 @@ Em produção, as credenciais do Supabase (`url` e `anonKey`) já vêm automatic
 - `VITE_FIREBASE_MESSAGING_SENDER_ID`
 - `VITE_FIREBASE_APP_ID`
 
-### C. Environment `production` (`Settings → Environments`)
+### C. Variáveis de Envio de Email na Cloud Function `api` (`europe-west1`)
+
+Para o envio automático de candidaturas (`/api/public/careers` → `candidaturas@sparksmirk.pt`) e emails de recuperação de palavra-passe, configure nas variáveis de ambiente do serviço Cloud Run / Cloud Function `api` **uma** das seguintes opções:
+
+- **Resend API:** `RESEND_API_KEY` (opcionalmente `SMTP_FROM`, `CAREERS_NOTIFY_EMAIL`)
+- **SMTP Corporativo:** `SMTP_HOST`, `SMTP_PORT` (`587` ou `465`), `SMTP_SECURE` (`true` para porta `465`), `SMTP_USER`, `SMTP_PASS` (opcionalmente `SMTP_FROM`, `CAREERS_NOTIFY_EMAIL`)
+
+### D. Environment `production` (`Settings → Environments`)
 
 Recomenda-se criar o ambiente **`production`** e opcionalmente ativar **Required reviewers** para exigir aprovação humana antes de aplicar alterações em produção.
 

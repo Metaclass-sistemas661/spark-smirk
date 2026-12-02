@@ -223,7 +223,7 @@ Após o primeiro deploy, configure seu domínio:
 
 ## 📞 Contacto
 
-- **Email:** info.sparksmirk@gmail.com
+- **Email:** atendimento@sparksmirk.pt
 - **Tel:** (+351) 965 834 197
 - **Tel:** (+351) 926 323 726
 - **Tel:** (+351) 935 692 377

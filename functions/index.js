@@ -679,24 +679,50 @@ function buildSparkRecoveryEmailContent({
   return { subject, html, text };
 }
 
-async function sendCustomRecoveryEmail({ toEmail, subject, html, text }) {
-  const fromAddress = (process.env.SMTP_FROM || 'Spark & Smirk Segurança <no-reply@sparksmirk.pt>').trim();
+async function sendTransactionalEmail({
+  toEmail,
+  subject,
+  html,
+  text,
+  fromAddress = '',
+  replyTo = '',
+  attachments = [],
+}) {
   const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+  const safeAttachments = Array.isArray(attachments)
+    ? attachments.filter((att) => att && att.filename && Buffer.isBuffer(att.content))
+    : [];
 
   if (resendApiKey) {
+    const effectiveFrom = (
+      fromAddress ||
+      process.env.SMTP_FROM ||
+      'Spark & Smirk <no-reply@sparksmirk.pt>'
+    ).trim();
+    const payload = {
+      from: effectiveFrom,
+      to: Array.isArray(toEmail) ? toEmail : [toEmail],
+      subject,
+      html,
+      text,
+    };
+    if (replyTo) {
+      payload.reply_to = replyTo;
+    }
+    if (safeAttachments.length > 0) {
+      payload.attachments = safeAttachments.map((att) => ({
+        filename: att.filename,
+        content: att.content.toString('base64'),
+      }));
+    }
+
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${resendApiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        from: fromAddress,
-        to: [toEmail],
-        subject,
-        html,
-        text,
-      }),
+      body: JSON.stringify(payload),
     });
     if (!resp.ok) {
       const errBody = await resp.text().catch(() => '');
@@ -712,23 +738,267 @@ async function sendCustomRecoveryEmail({ toEmail, subject, html, text }) {
   const smtpSecure = String(process.env.SMTP_SECURE || '').toLowerCase() === 'true' || smtpPort === 465;
 
   if (smtpHost && smtpUser && smtpPass) {
+    const defaultSmtpFrom = `Spark & Smirk <${smtpUser}>`;
+    const effectiveFrom = (fromAddress || process.env.SMTP_FROM || defaultSmtpFrom).trim();
     const transporter = nodemailer.createTransport({
       host: smtpHost,
       port: smtpPort,
       secure: smtpSecure,
       auth: { user: smtpUser, pass: smtpPass },
     });
-    await transporter.sendMail({
-      from: fromAddress,
+    const mailOptions = {
+      from: effectiveFrom,
       to: toEmail,
       subject,
       text,
       html,
-    });
+    };
+    if (replyTo) {
+      mailOptions.replyTo = replyTo;
+    }
+    if (safeAttachments.length > 0) {
+      mailOptions.attachments = safeAttachments.map((att) => ({
+        filename: att.filename,
+        content: att.content,
+        contentType: att.contentType || 'application/octet-stream',
+      }));
+    }
+    await transporter.sendMail(mailOptions);
     return { sent: true, channel: 'smtp_personalizado' };
   }
 
   return { sent: false, channel: 'none' };
+}
+
+async function sendCustomRecoveryEmail({ toEmail, subject, html, text }) {
+  const fromAddress = (
+    process.env.SMTP_FROM || 'Spark & Smirk Segurança <no-reply@sparksmirk.pt>'
+  ).trim();
+  return sendTransactionalEmail({ toEmail, subject, html, text, fromAddress });
+}
+
+function formatByteSizePt(bytes) {
+  const num = Number(bytes) || 0;
+  if (num >= 1024 * 1024) {
+    return `${(num / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
+  }
+  return `${Math.max(1, Math.round(num / 1024))} KB`;
+}
+
+function buildSparkCandidateEmailContent(candidate, { attachmentOmitted = false } = {}) {
+  const code = String(candidate.code || '').trim();
+  const when = formatLisbonTimestamp();
+  const sizeLabel = formatByteSizePt(candidate.cvFileSize);
+  const safeCode = escapeEmailHtml(code);
+  const safeWhen = escapeEmailHtml(when);
+  const safeName = escapeEmailHtml(candidate.fullName);
+  const safeEmail = escapeEmailHtml(candidate.email);
+  const safePhone = escapeEmailHtml(candidate.phone);
+  const safeTelHref = escapeEmailHtml(String(candidate.phone || '').replace(/[^\d+]/g, ''));
+  const safeDistrict = escapeEmailHtml(candidate.district || 'Porto');
+  const safeSpecialty = escapeEmailHtml(candidate.specialty);
+  const safeExperience = escapeEmailHtml(candidate.experience || 'Não indicada');
+  const safeAvailability = escapeEmailHtml(candidate.availability || 'Imediata');
+  const safeLicense = escapeEmailHtml(candidate.drivingLicense || 'Não indicada');
+  const safeCerts = escapeEmailHtml(candidate.certifications || 'Não indicadas');
+  const safeMessage = candidate.message
+    ? escapeEmailHtml(candidate.message).replace(/\r?\n/g, '<br>')
+    : '<span style="color:#64748b;">Sem observações adicionais.</span>';
+  const safeCvName = escapeEmailHtml(candidate.cvFileName || 'curriculo.pdf');
+  const safeSize = escapeEmailHtml(sizeLabel);
+
+  const subject = `[Candidatura ${code}] ${candidate.fullName} — ${candidate.specialty}`;
+
+  const text = [
+    'SPARK & SMIRK, LDA. — NOVA CANDIDATURA DE RECRUTAMENTO',
+    '',
+    `Referência: ${code}`,
+    `Data/Hora (Lisboa): ${when}`,
+    '',
+    `Nome Completo: ${candidate.fullName}`,
+    `Email: ${candidate.email}`,
+    `Telemóvel / Telefone: ${candidate.phone}`,
+    `Distrito: ${candidate.district || 'Porto'}`,
+    `Área / Função: ${candidate.specialty}`,
+    `Experiência: ${candidate.experience || 'Não indicada'}`,
+    `Disponibilidade: ${candidate.availability || 'Imediata'}`,
+    `Carta de Condução: ${candidate.drivingLicense || 'Não indicada'}`,
+    `Certificações: ${candidate.certifications || 'Não indicadas'}`,
+    '',
+    'Mensagem / Apresentação:',
+    candidate.message || 'Sem observações adicionais.',
+    '',
+    `Currículo: ${candidate.cvFileName || 'curriculo.pdf'} (${sizeLabel})`,
+    attachmentOmitted
+      ? 'Nota: O anexo excedeu o limite do servidor de email; o ficheiro original está disponível no Sistema Interno (/gestao/).'
+      : 'O currículo encontra-se anexado a este email e também guardado no Sistema Interno (/gestao/).',
+    '',
+    `Portal Interno: ${CANONICAL_PROD_ORIGIN}/gestao/`,
+  ].join('\n');
+
+  const attachmentNoteHtml = attachmentOmitted
+    ? 'O currículo foi guardado no <strong>Sistema Interno (/gestao/)</strong> (o anexo direto não pôde ser enviado neste email devido ao limite do servidor de correio).'
+    : `O ficheiro <strong>${safeCvName}</strong> (${safeSize}) segue <strong>anexado neste email</strong> e encontra-se também disponível no <strong>Sistema Interno</strong>.`;
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapeEmailHtml(subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="padding:28px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:640px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
+          <tr>
+            <td style="background-color:#0c1829;padding:24px 30px;border-bottom:4px solid #e8650a;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#ff8534;margin-bottom:6px;">
+                Recrutamento · Nova Candidatura
+              </div>
+              <div style="font-size:20px;font-weight:800;color:#ffffff;line-height:1.25;">
+                ${safeName}
+              </div>
+              <div style="font-size:13.5px;color:#cbd5e1;margin-top:4px;">
+                ${safeSpecialty} · Ref.: <strong style="color:#ffffff;">${safeCode}</strong>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:26px 30px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:collapse;font-size:14px;line-height:1.55;">
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#64748b;width:36%;">Data / Hora (Lisboa)</td>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#0f172a;font-weight:600;">${safeWhen}</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#64748b;">Email</td>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;"><a href="mailto:${safeEmail}" style="color:#c24e00;font-weight:600;text-decoration:none;">${safeEmail}</a></td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#64748b;">Telemóvel / Telefone</td>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;"><a href="tel:${safeTelHref}" style="color:#0f172a;font-weight:600;text-decoration:none;">${safePhone}</a></td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#64748b;">Distrito</td>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#0f172a;">${safeDistrict}</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#64748b;">Experiência</td>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#0f172a;">${safeExperience}</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#64748b;">Disponibilidade</td>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#0f172a;">${safeAvailability}</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#64748b;">Carta de Condução</td>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#0f172a;">${safeLicense}</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#64748b;">Certificações</td>
+                  <td style="padding:8px 0;border-bottom:1px solid #f1f5f9;color:#0f172a;">${safeCerts}</td>
+                </tr>
+              </table>
+
+              <div style="margin-top:20px;padding:14px 16px;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+                <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#475569;margin-bottom:6px;">
+                  Mensagem / Apresentação
+                </div>
+                <div style="font-size:14px;line-height:1.6;color:#1e293b;">
+                  ${safeMessage}
+                </div>
+              </div>
+
+              <div style="margin-top:16px;padding:14px 16px;background-color:#fff7ed;border:1px solid #fed7aa;border-radius:8px;font-size:13.5px;line-height:1.55;color:#7c2d12;">
+                ${attachmentNoteHtml}
+              </div>
+
+              <div style="margin-top:22px;text-align:center;">
+                <a href="${CANONICAL_PROD_ORIGIN}/gestao/" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 24px;background-color:#e8650a;color:#ffffff;text-decoration:none;font-size:13.5px;font-weight:700;border-radius:8px;">
+                  Gerir Candidatura no Portal Interno
+                </a>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 30px;text-align:center;font-size:12px;color:#64748b;">
+              Spark &amp; Smirk, Lda. · Pode responder diretamente a este email para contactar ${safeName}.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  return { subject, html, text };
+}
+
+async function dispatchCandidateNotificationEmail({ candidate, cvAttachment = null }) {
+  const targetCareersEmail =
+    cleanText(process.env.CAREERS_NOTIFY_EMAIL || 'candidaturas@sparksmirk.pt', 160).toLowerCase() ||
+    'candidaturas@sparksmirk.pt';
+  const fromAddress = (process.env.CAREERS_SMTP_FROM || process.env.SMTP_FROM || '').trim();
+  const attachments =
+    cvAttachment && Buffer.isBuffer(cvAttachment.content) ? [cvAttachment] : [];
+
+  try {
+    const mail = buildSparkCandidateEmailContent(candidate, { attachmentOmitted: false });
+    const res = await sendTransactionalEmail({
+      toEmail: targetCareersEmail,
+      replyTo: candidate.email,
+      subject: mail.subject,
+      html: mail.html,
+      text: mail.text,
+      fromAddress,
+      attachments,
+    });
+    if (res.sent) {
+      console.info('[CAREERS_EMAIL_SENT]', {
+        code: candidate.code,
+        channel: res.channel,
+        to: targetCareersEmail,
+        withAttachment: attachments.length > 0,
+      });
+    } else {
+      console.warn('[CAREERS_EMAIL_SKIPPED_NO_TRANSPORT]', {
+        code: candidate.code,
+        to: targetCareersEmail,
+      });
+    }
+    return res;
+  } catch (err) {
+    if (attachments.length > 0) {
+      console.warn('[CAREERS_EMAIL_RETRY_NO_ATTACHMENT]', {
+        code: candidate.code,
+        reason: err?.message || err,
+      });
+      const fallbackMail = buildSparkCandidateEmailContent(candidate, {
+        attachmentOmitted: true,
+      });
+      const retryRes = await sendTransactionalEmail({
+        toEmail: targetCareersEmail,
+        replyTo: candidate.email,
+        subject: fallbackMail.subject,
+        html: fallbackMail.html,
+        text: fallbackMail.text,
+        fromAddress,
+        attachments: [],
+      });
+      if (retryRes.sent) {
+        console.info('[CAREERS_EMAIL_SENT_NO_ATTACHMENT]', {
+          code: candidate.code,
+          channel: retryRes.channel,
+          to: targetCareersEmail,
+        });
+      }
+      return retryRes;
+    }
+    throw err;
+  }
 }
 
 function defaultPermissionsForRole(role = 'operador') {
@@ -1458,6 +1728,7 @@ exports.api = onRequest(
           rawBase64: rawCvB64,
           fileName: body.cvFileName || 'curriculo.pdf',
           allowWordDocs: true,
+          includeBuffer: true,
           formatUserSafeError,
         });
         if (uploadRes.errorCode) {
@@ -1468,7 +1739,13 @@ exports.api = onRequest(
           return;
         }
 
-        const { storagePath, fileName: originalName, mime: effectiveMime, fileSize } = uploadRes;
+        const {
+          storagePath,
+          fileName: originalName,
+          mime: effectiveMime,
+          fileSize,
+          buffer: cvBuffer,
+        } = uploadRes;
 
         const dbPayload = {
           code: candCode,
@@ -1549,11 +1826,32 @@ exports.api = onRequest(
           return;
         }
 
+        const referenceCode = savedRow.id || candCode;
+        let emailResult = { sent: false, channel: 'none' };
+        try {
+          emailResult = await dispatchCandidateNotificationEmail({
+            candidate: { ...dbPayload, code: referenceCode },
+            cvAttachment: Buffer.isBuffer(cvBuffer)
+              ? {
+                  filename: originalName,
+                  content: cvBuffer,
+                  contentType: effectiveMime,
+                }
+              : null,
+          });
+        } catch (mailErr) {
+          console.error('[CAREERS_EMAIL_ERROR]', {
+            code: referenceCode,
+            message: mailErr?.message || mailErr,
+          });
+        }
+
         res.status(201).json({
           ok: true,
-          code: savedRow.id || candCode,
+          code: referenceCode,
+          emailDispatched: Boolean(emailResult?.sent),
           message:
-            'Candidatura submetida com sucesso! A nossa equipa de Recursos Humanos irá analisar o seu perfil e entrar em contacto brevemente.',
+            'Candidatura submetida com sucesso! Foi registada no nosso sistema interno de Recursos Humanos e encaminhada para a nossa equipa de recrutamento.',
         });
         return;
       } catch (err) {
