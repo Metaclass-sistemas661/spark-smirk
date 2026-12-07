@@ -6,9 +6,9 @@
   },
   "main": "index.js",
   "dependencies": {
-    "@supabase/supabase-js": "^2.49.1",
+    "@supabase/supabase-js": "^2.120.0",
     "firebase-admin": "^13.0.2",
     "firebase-functions": "^6.3.2",
-    "nodemailer": "^10.6.1"
+    "nodemailer": "^10.6.3"
   }
 }
